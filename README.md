@@ -1,0 +1,84 @@
+# BEYOND STUDIO AI
+
+**Visão:** transformar uma ideia em uma produção audiovisual completa usando inteligência artificial.
+
+Plataforma própria de produção de vídeos longos (5–30 min) com agentes especializados,
+memória de personagens, geração cena a cena, montagem automática e exportação em MP4.
+
+## O que já funciona nesta versão (MVP 0.1)
+
+- Cadastro/login, projetos, personagens com ficha de continuidade (rosto, cabelo, figurino,
+  personalidade, voz, seed fixo, cor de identidade, notas de referência).
+- Criação de produção: ideia ou roteiro, estilo (live action, 2D, 3D, cinematográfico,
+  documentário, série, educativo), formato 16:9 / 9:16 / 1:1, duração de 5 a 30 min
+  (mais modo teste de 30 s).
+- **8 agentes** em pipeline auditável: Roteirista → Diretor → Diretor de Arte →
+  Continuidade → Produtor Visual → Diretor de Áudio → Editor → Controle de Qualidade.
+  Cada etapa grava eventos visíveis na interface.
+- Divisão automática em sequências (3 atos) e cenas de ~6 s; um vídeo de 5 min vira ~50 cenas,
+  30 min viram ~300 cenas. Nunca se gera o vídeo inteiro de uma vez.
+- Fila de geração com progresso, retomada após reinício (cenas prontas não regeneram),
+  regeneração de cena individual e histórico de produções.
+- **Motor local (sem GPU):** previz animado real — keyframe por cena, movimento de câmera,
+  cama musical gerada, legendas queimadas + arquivo `.srt`, montagem FFmpeg e QC com ffprobe.
+  É o animatic/storyboard da plataforma, **não** live action por difusão.
+- **Motor ComfyUI + Wan 2.2 (GPU):** integração real via API do ComfyUI (envia workflow,
+  acompanha a fila, baixa o clipe). Requer worker com GPU e workflow exportado — ver
+  `workflows/README.md`.
+- Roteirista com LLM opcional (Ollama/API compatível com OpenAI, ex. Qwen3) e TTS opcional
+  (ex. Kokoro-82M pt-BR) por variáveis de ambiente. Sem eles, o sistema degrada de forma
+  explícita e registra a origem na bíblia da produção — nunca finge ter usado um modelo.
+
+## Como executar
+
+```bash
+cd beyond-studio-ai
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+# requer ffmpeg e ffprobe no PATH
+.venv/bin/uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+Abra http://localhost:8000, crie uma conta e gere um vídeo de teste (30 s) para validar
+o fluxo em ~1 minuto. Depois gere 5 minutos.
+
+Demo por linha de comando (cria usuário, projeto, personagem e produção de teste):
+
+```bash
+.venv/bin/python scripts/demo.py
+```
+
+## Configuração (variáveis de ambiente)
+
+| Variável | Uso |
+|---|---|
+| `COMFYUI_URL` | URL do servidor ComfyUI (padrão `http://127.0.0.1:8188`) |
+| `COMFYUI_WORKFLOW` | Workflow Wan em formato API com placeholders (ver `workflows/README.md`) |
+| `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | Roteirista via LLM (ex. Ollama `http://127.0.0.1:11434/v1`, `qwen3:8b`) |
+| `TTS_COMMAND` | Comando de TTS com `{text_file} {out_file} {voice}` (ex. Kokoro/Piper) |
+| `BEYOND_DATA_DIR` | Onde ficam banco e vídeos (padrão `./data`) |
+| `DATABASE_URL` / `REDIS_URL` | Produção: PostgreSQL + fila Redis (ver `docs/ARCHITECTURE.md`) |
+
+## Estrutura
+
+```
+backend/app/   FastAPI: auth, projetos, personagens, produções, agentes, motores, pipeline
+frontend/      Interface web responsiva (servida pelo backend no MVP)
+apps/mobile/   App React Native/Expo consumindo a mesma API (esqueleto funcional)
+workflows/     Como ligar o ComfyUI + Wan 2.2
+docs/          Arquitetura, avaliação de modelos/licenças e roadmap
+tests/         Testes automatizados do pipeline
+scripts/       Demo ponta a ponta
+docker-compose.yml  API + PostgreSQL + Redis (+ perfil GPU para ComfyUI)
+```
+
+## Limitações honestas do MVP
+
+- Sem GPU nesta máquina, o motor local gera **previz animado**, não atores fotorrealistas.
+  Live action/animação por difusão exige o worker ComfyUI + Wan 2.2 (GPU de 8–24 GB+).
+- Banco SQLite e fila em processo: corretos para 1 servidor; multiusuário em escala pede
+  PostgreSQL + Redis + workers separados (desenho pronto em `docs/ARCHITECTURE.md`).
+- Voz: sem `TTS_COMMAND`, o áudio é cama musical + legendas. Kokoro-82M (Apache-2.0, pt-BR)
+  é o TTS recomendado.
+- Consistência de personagem por difusão depende de imagem de referência/LoRA no workflow
+  do ComfyUI; a plataforma já injeta a ficha completa + seed fixo em todos os prompts.

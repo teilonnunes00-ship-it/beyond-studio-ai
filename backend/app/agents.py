@@ -1,0 +1,203 @@
+"""Agentes de produção do BEYOND STUDIO AI.
+
+Cada agente é uma etapa determinística e auditável. Quando LLM_BASE_URL está
+configurado (Ollama ou qualquer API compatível com OpenAI), o Roteirista usa
+o modelo de linguagem; sem ele, usa o motor de roteiro local por estruturas
+narrativas. Nenhuma etapa finge ter chamado um modelo que não chamou: a
+origem fica registrada na bíblia da produção.
+"""
+import hashlib, json, re
+import httpx
+from . import config
+
+STYLE_PROMPTS = {
+    "live_action": "photorealistic live action, cinematic lighting, shallow depth of field, 35mm film",
+    "cinematografico": "cinematic film still, dramatic chiaroscuro lighting, anamorphic lens, film grain",
+    "animacao_2d": "2D hand-drawn animation, clean line art, expressive characters, vibrant flat colors",
+    "animacao_3d": "3D animated film, Pixar-quality rendering, soft global illumination, expressive characters",
+    "documentario": "documentary footage, natural light, observational camera, realistic detail",
+    "serie": "prestige TV series cinematography, consistent color grade, dramatic close-ups",
+    "educativo": "clean educational explainer style, bright lighting, clear composition, infographic accents",
+}
+NEGATIVE = ("deformed hands, extra fingers, distorted face, changing identity, "
+            "different clothes, text, watermark, logo, blurry, low quality")
+
+ACTS = [
+    ("Ato 1 — Abertura", "apresentar o mundo e o desejo do protagonista"),
+    ("Ato 1 — Incidente", "um evento quebra a rotina e cria a pergunta central"),
+    ("Ato 2 — Travessia", "o protagonista entra em território desconhecido"),
+    ("Ato 2 — Complicações", "obstáculos e aliados testam o protagonista"),
+    ("Ato 2 — Ponto médio", "uma revelação muda o significado da jornada"),
+    ("Ato 3 — Crise", "o protagonista perde quase tudo e precisa escolher"),
+    ("Ato 3 — Clímax", "o confronto decisivo com o que estava em jogo"),
+    ("Ato 3 — Resolução", "o novo equilíbrio e a imagem final que fica na memória"),
+]
+BEATS = [
+    ("descobre um sinal que ninguém mais percebeu", "plano aberto que fecha lentamente"),
+    ("toma uma decisão que não tem volta", "close-up no rosto, câmera fixa"),
+    ("encontra alguém que sabe mais do que diz", "plano médio com movimento lateral"),
+    ("segue uma pista até um lugar proibido", "câmera seguindo por trás, handheld leve"),
+    ("enfrenta o primeiro obstáculo de verdade", "plano holandês, tensão crescente"),
+    ("recebe ajuda inesperada", "plano de dois personagens, luz quente"),
+    ("percebe que a verdade era outra", "zoom lento no olhar"),
+    ("faz um sacrifício pequeno, mas decisivo", "plano detalhe nas mãos"),
+    ("volta ao lugar do começo com outros olhos", "plano aberto espelhando a abertura"),
+    ("diz em voz alta o que evitava admitir", "close-up frontal, silêncio ao redor"),
+]
+LOCATIONS = ["uma rua antiga ao amanhecer", "um corredor estreito com luz azul",
+             "uma praça movimentada ao entardecer", "um quarto cheio de memórias",
+             "uma estação quase vazia à noite", "um telhado com vista para a cidade",
+             "uma floresta de névoa baixa", "um café pequeno e acolhedor",
+             "uma ponte sobre o rio ao pôr do sol", "um mercado colorido e barulhento"]
+
+def seed_for(text: str) -> int:
+    return int(hashlib.sha256(text.encode()).hexdigest()[:8], 16) % 2_000_000_000
+
+# 1. Roteirista -------------------------------------------------------------
+def roteirista(idea, script, duration_seconds, characters, style):
+    """Retorna (cenas_brutas, origem). Cada cena ~6s de tela."""
+    target = max(3, round(duration_seconds / 6))
+    if config.LLM_BASE_URL:
+        try:
+            scenes = _llm_scenes(idea, script, target, characters, style)
+            if scenes:
+                return scenes, f"llm:{config.LLM_MODEL}"
+        except Exception:
+            pass  # cai para o motor local; a origem registrada mostra isso
+    hero = characters[0]["name"] if characters else "o protagonista"
+    if script and len(script.strip()) > 80:
+        chunks = _split_script(script, target)
+        scenes = []
+        for i, chunk in enumerate(chunks):
+            scenes.append({
+                "title": f"Cena {i+1}",
+                "location": LOCATIONS[i % len(LOCATIONS)],
+                "action": f"{hero} vive o momento descrito no roteiro",
+                "narration": chunk,
+                "dialogue": "",
+            })
+        return scenes, "roteiro_do_usuario"
+    scenes = []
+    for i in range(target):
+        act, purpose = ACTS[min(len(ACTS) - 1, i * len(ACTS) // target)]
+        beat, _cam = BEATS[i % len(BEATS)]
+        scenes.append({
+            "title": f"{act.split('—')[1].strip()} {i+1}",
+            "location": LOCATIONS[i % len(LOCATIONS)],
+            "action": f"{hero} {beat}",
+            "narration": (f"{idea.strip().rstrip('.')}. "
+                          f"Neste momento, {hero} {beat} — e nada volta a ser como antes."),
+            "dialogue": "",
+            "_purpose": purpose,
+        })
+    return scenes, "motor_local_estruturas_narrativas"
+
+def _split_script(script, target):
+    parts = [p.strip() for p in re.split(r"\n\s*\n|(?<=[.!?])\s+", script) if p.strip()]
+    if not parts:
+        parts = [script.strip()]
+    while len(parts) < target:  # estende reaproveitando com respiro narrativo
+        parts.append(parts[len(parts) % max(1, len(parts))])
+    # agrupa se houver partes demais
+    if len(parts) > target:
+        grouped, per = [], len(parts) / target
+        for i in range(target):
+            grouped.append(" ".join(parts[int(i*per):int((i+1)*per)]) or parts[-1])
+        parts = grouped
+    return parts[:target]
+
+def _llm_scenes(idea, script, target, characters, style):
+    chars = "; ".join(f"{c['name']} ({c.get('appearance','')})" for c in characters)
+    prompt = (
+        f"Você é roteirista. Crie exatamente {target} cenas curtas em português brasileiro "
+        f"para um vídeo de estilo {style}. Ideia: {idea}. Roteiro base: {script or 'nenhum'}. "
+        f"Personagens: {chars or 'crie um protagonista'}. "
+        'Responda SOMENTE JSON: {"scenes":[{"title":"","location":"","action":"",'
+        '"narration":"","dialogue":""}]}')
+    headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {}
+    client = httpx.Client(trust_env=not any(h in config.LLM_BASE_URL for h in ("127.0.0.1","localhost")))
+    r = client.post(f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions",
+                   json={"model": config.LLM_MODEL,
+                         "messages": [{"role": "user", "content": prompt}],
+                         "temperature": 0.8},
+                   headers=headers, timeout=180)
+    r.raise_for_status()
+    text = r.json()["choices"][0]["message"]["content"]
+    data = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    return data["scenes"][:target]
+
+# 2. Diretor ----------------------------------------------------------------
+def diretor(scenes, duration_seconds):
+    per = duration_seconds / max(1, len(scenes))
+    for i, s in enumerate(scenes):
+        act = ACTS[min(len(ACTS) - 1, i * len(ACTS) // max(1, len(scenes)))][0]
+        s["sequence_name"] = act
+        s["camera"] = BEATS[i % len(BEATS)][1]
+        s["duration_seconds"] = round(per, 2)
+        s["idx"] = i
+    return scenes
+
+# 3. Diretor de arte ---------------------------------------------------------
+def diretor_de_arte(style, aspect):
+    return {"style": style, "style_prompt": STYLE_PROMPTS.get(style, STYLE_PROMPTS["cinematografico"]),
+            "aspect": aspect,
+            "palette": "deep blue night tones with warm amber accents",
+            "grade": "consistent teal-and-amber cinematic grade across all scenes"}
+
+# 4. Continuidade ------------------------------------------------------------
+def character_bible(c):
+    bits = [c.get("appearance"), c.get("hair"), c.get("wardrobe"), c.get("traits")]
+    desc = ", ".join(b for b in bits if b)
+    return (f"{c['name']}, {c.get('age_visual') or 'adult'}, {desc}. "
+            f"Same face, same hairstyle, same outfit in every scene. "
+            f"Personality: {c.get('personality') or 'expressive'}. "
+            f"Reference: {c.get('reference_notes') or 'fixed character sheet'}")
+
+def continuidade(scenes, characters):
+    names = [c["name"] for c in characters]
+    prev_location = None
+    for s in scenes:
+        s["character_names"] = names
+        s["continuity"] = (
+            f"Manter identidade, figurino e paleta. "
+            + (f"Veio de: {prev_location}. " if prev_location else "Cena de abertura. ")
+            + "Terminar em estado que conecta com a próxima cena.")
+        prev_location = s["location"]
+    return scenes
+
+# 5. Produtor visual ---------------------------------------------------------
+def produtor_visual(scenes, characters, art):
+    bibles = " | ".join(character_bible(c) for c in characters)
+    base_seed = characters[0]["seed"] if characters and characters[0].get("seed") else 42
+    for s in scenes:
+        s["prompt"] = (
+            f"{art['style_prompt']}. {bibles}. Location: {s['location']}. "
+            f"Action: {s['action']}. Camera: {s['camera']}. "
+            f"Palette: {art['palette']}. {art['grade']}. "
+            f"Aspect ratio {art['aspect']}, consistent character identity, "
+            f"same costume and hairstyle as reference sheet.")
+        s["negative_prompt"] = NEGATIVE
+        s["seed"] = base_seed + s["idx"]  # seed-base fixo do elenco + variação por cena
+    return scenes
+
+# 6. Diretor de áudio --------------------------------------------------------
+def diretor_de_audio(scenes, characters):
+    voices = {c["name"]: (c.get("voice") or "narrador_ptbr") for c in characters}
+    for i, s in enumerate(scenes):
+        s["voice"] = voices.get(s["character_names"][0], "narrador_ptbr") if s["character_names"] else "narrador_ptbr"
+        s["music_mood"] = ["contemplativo", "tenso", "esperançoso", "melancólico"][i % 4]
+    return {"voices": voices, "music": "trilha ambiente gerada localmente (MVP); "
+            "substituível por MusicGen/ACE-Step no worker GPU",
+            "tts": "Kokoro-82M (Apache-2.0, pt-BR) via TTS_COMMAND; sem ele, "
+                   "o MVP usa cama musical + legendas"}
+
+# 7. Editor e 8. QC vivem em pipeline.py (montagem FFmpeg + ffprobe) --------
+def build_bible(idea, style, aspect, duration_seconds, characters, origin):
+    art = diretor_de_arte(style, aspect)
+    return {"idea": idea, "style": style, "aspect": aspect,
+            "duration_seconds": duration_seconds, "script_origin": origin,
+            "art_direction": art,
+            "characters": [{**{k: c.get(k) for k in
+                                ("name","role","age_visual","appearance","hair","wardrobe",
+                                 "traits","personality","voice","reference_notes","seed","color")},
+                            "bible": character_bible(c)} for c in characters]}

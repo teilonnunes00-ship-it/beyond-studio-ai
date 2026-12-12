@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEYOND STUDIO AI — da ideia ao filme</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="logo">BEYOND<span>STUDIO AI</span></div>
+  <div id="engineStatus" class="pill">verificando motores…</div>
+  <button id="logoutBtn" class="ghost hidden">Sair</button>
+</header>
+
+<main>
+  <section id="authView" class="card narrow">
+    <h1>Transforme uma ideia em produção audiovisual completa.</h1>
+    <p class="muted">Roteiro, direção, personagens consistentes, clipes, áudio, montagem e MP4 — num fluxo só.</p>
+    <label>Nome <input id="authName" autocomplete="name"></label>
+    <label>E-mail <input id="authEmail" type="email" autocomplete="email"></label>
+    <label>Senha <input id="authPassword" type="password" autocomplete="current-password"></label>
+    <div class="row">
+      <button id="loginBtn" class="primary">Entrar</button>
+      <button id="registerBtn" class="ghost">Criar conta</button>
+    </div>
+    <p id="authMsg" class="msg"></p>
+  </section>
+
+  <section id="appView" class="hidden">
+    <div class="grid">
+      <form id="createForm" class="card">
+        <h2>Nova produção</h2>
+        <label>Título <input id="title" required placeholder="Fogo no Peito — Episódio 1"></label>
+        <label>Ideia <textarea id="idea" required rows="3"
+          placeholder="Um ariano descobre que o espírito de fogo no ombro dele esconde um segredo…"></textarea></label>
+        <label>Roteiro (opcional) <textarea id="script" rows="4"
+          placeholder="Cole um roteiro ou deixe vazio para o Roteirista criar a partir da ideia."></textarea></label>
+        <div class="row">
+          <label>Estilo
+            <select id="style">
+              <option value="cinematografico">Cinematográfico</option>
+              <option value="live_action">Live action realista</option>
+              <option value="animacao_2d">Animação 2D</option>
+              <option value="animacao_3d">Animação 3D</option>
+              <option value="documentario">Documentário</option>
+              <option value="serie">Série / novela</option>
+              <option value="educativo">Educativo</option>
+            </select></label>
+          <label>Formato
+            <select id="aspect">
+              <option>16:9</option><option>9:16</option><option>1:1</option>
+            </select></label>
+          <label>Duração
+            <select id="duration">
+              <option value="0.5">Teste — 30s</option>
+              <option value="5" selected>5 minutos</option>
+              <option value="10">10 minutos</option>
+              <option value="15">15 minutos</option>
+              <option value="20">20 minutos</option>
+              <option value="30">30 minutos</option>
+            </select></label>
+          <label>Motor
+            <select id="engine">
+              <option value="local_preview">Previz local (sem GPU)</option>
+              <option value="comfyui_wan">ComfyUI + Wan 2.2 (GPU)</option>
+            </select></label>
+        </div>
+        <fieldset>
+          <legend>Personagem principal (memória de continuidade)</legend>
+          <div class="row">
+            <label>Nome <input id="charName" placeholder="Caio"></label>
+            <label>Idade visual <input id="charAge" placeholder="23 anos"></label>
+          </div>
+          <label>Aparência <input id="charAppearance" placeholder="brasileiro, cabelo cacheado curto, argola na orelha"></label>
+          <label>Figurino fixo <input id="charWardrobe" placeholder="moletom bordô, colar de crânio de carneiro"></label>
+          <div class="row">
+            <label>Personalidade <input id="charPersonality" placeholder="impulsivo, leal, coração quente"></label>
+            <label>Voz <input id="charVoice" placeholder="masculina_jovem_ptbr"></label>
+          </div>
+        </fieldset>
+        <button class="primary big" type="submit">🎬 Gerar vídeo</button>
+        <p class="muted small">O vídeo longo é dividido em sequências e cenas de ~6s, geradas uma a uma
+        com a mesma ficha de personagem, e montadas automaticamente. Cena defeituosa pode ser regenerada sozinha.</p>
+      </form>
+
+      <div class="card">
+        <h2>Minhas produções</h2>
+        <div id="productionList" class="list"></div>
+      </div>
+    </div>
+
+    <section id="detail" class="card hidden">
+      <h2 id="detailTitle"></h2>
+      <div class="progress"><div id="progressBar"></div></div>
+      <p id="detailStage" class="muted"></p>
+      <video id="player" controls class="hidden"></video>
+      <div class="row">
+        <button id="downloadBtn" class="primary hidden">⬇ Baixar MP4</button>
+        <button id="srtBtn" class="ghost hidden">Legendas .srt</button>
+        <button id="retryBtn" class="ghost hidden">Retomar / tentar de novo</button>
+      </div>
+      <div id="qc" class="qc"></div>
+      <h3>Cenas</h3>
+      <div id="sceneGrid" class="scenes"></div>
+      <h3>Diário dos agentes</h3>
+      <ul id="events" class="events"></ul>
+    </section>
+  </section>
+</main>
+<footer>BEYOND STUDIO AI · MVP 0.1 · motor local = previz animado; live action via ComfyUI + Wan 2.2 em GPU</footer>
+<script src="app.js"></script>
+</body>
+</html>

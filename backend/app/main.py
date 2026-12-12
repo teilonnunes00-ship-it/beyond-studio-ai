@@ -1,0 +1,185 @@
+from pathlib import Path
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from . import agents, auth, config, db, pipeline
+from .engines import ENGINES
+
+app = FastAPI(title="BEYOND STUDIO AI", version="0.1.0",
+              description="Plataforma de produção audiovisual com IA: ideia → roteiro → "
+                          "cenas consistentes → clipes → montagem → MP4.")
+ROOT = Path(__file__).resolve().parents[2]
+
+@app.on_event("startup")
+def startup():
+    db.init()
+    pipeline.resume_pending()
+
+# ---- modelos de entrada ----
+class RegisterIn(BaseModel):
+    email: str; password: str = Field(min_length=6); name: str = ""
+class LoginIn(BaseModel):
+    email: str; password: str
+class ProjectIn(BaseModel):
+    title: str; idea: str = ""; style: str = "cinematografico"; aspect: str = "16:9"
+class CharacterIn(BaseModel):
+    name: str; role: str = "personagem"; age_visual: str = ""; appearance: str = ""
+    hair: str = ""; wardrobe: str = ""; traits: str = ""; personality: str = ""
+    voice: str = "narrador_ptbr"; reference_notes: str = ""; color: str = "#ffaa3c"
+class ProductionIn(BaseModel):
+    title: str; idea: str; script: str = ""; style: str = "cinematografico"
+    aspect: str = "16:9"; duration_minutes: float = Field(default=5, ge=0.1, le=30)
+    engine: str = "local_preview"
+
+# ---- saúde / motores ----
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "BEYOND STUDIO AI", "version": "0.1.0",
+            "engines": [e.health() for e in ENGINES.values()],
+            "llm": config.LLM_MODEL if config.LLM_BASE_URL else "motor local (sem LLM configurado)",
+            "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)"}
+
+# ---- usuários ----
+@app.post("/api/auth/register")
+def register(data: RegisterIn):
+    if db.one("SELECT id FROM users WHERE email=?", (data.email.lower(),)):
+        raise HTTPException(409, "E-mail já cadastrado")
+    user = {"id": db.uid(), "email": data.email.lower(), "name": data.name,
+            "password_hash": auth.hash_password(data.password), "created_at": db.now()}
+    db.insert("users", user)
+    return {"token": auth.create_session(user["id"]),
+            "user": {"id": user["id"], "email": user["email"], "name": user["name"]}}
+
+@app.post("/api/auth/login")
+def login(data: LoginIn):
+    user = db.one("SELECT * FROM users WHERE email=?", (data.email.lower(),))
+    if not user or not auth.check_password(data.password, user["password_hash"]):
+        raise HTTPException(401, "E-mail ou senha incorretos")
+    return {"token": auth.create_session(user["id"]),
+            "user": {"id": user["id"], "email": user["email"], "name": user["name"]}}
+
+# ---- projetos e personagens ----
+@app.get("/api/projects")
+def list_projects(user=Depends(auth.current_user)):
+    return db.q("SELECT * FROM projects WHERE owner_id=? ORDER BY created_at DESC", (user["id"],))
+
+@app.post("/api/projects")
+def create_project(data: ProjectIn, user=Depends(auth.current_user)):
+    p = {"id": db.uid(), "owner_id": user["id"], **data.model_dump(),
+         "created_at": db.now(), "updated_at": db.now()}
+    db.insert("projects", p)
+    return p
+
+def _own_project(project_id, user):
+    p = db.one("SELECT * FROM projects WHERE id=? AND owner_id=?", (project_id, user["id"]))
+    if not p:
+        raise HTTPException(404, "Projeto não encontrado")
+    return p
+
+@app.get("/api/projects/{project_id}/characters")
+def list_characters(project_id: str, user=Depends(auth.current_user)):
+    _own_project(project_id, user)
+    return db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at", (project_id,))
+
+@app.post("/api/projects/{project_id}/characters")
+def create_character(project_id: str, data: CharacterIn, user=Depends(auth.current_user)):
+    _own_project(project_id, user)
+    c = {"id": db.uid(), "project_id": project_id, **data.model_dump(),
+         "seed": agents.seed_for(project_id + data.name), "created_at": db.now()}
+    db.insert("characters", c)
+    return c
+
+@app.delete("/api/characters/{character_id}")
+def delete_character(character_id: str, user=Depends(auth.current_user)):
+    c = db.one("SELECT c.* FROM characters c JOIN projects p ON p.id=c.project_id "
+               "WHERE c.id=? AND p.owner_id=?", (character_id, user["id"]))
+    if not c:
+        raise HTTPException(404, "Personagem não encontrado")
+    db.run("DELETE FROM characters WHERE id=?", (character_id,))
+    return {"deleted": character_id}
+
+# ---- produções ----
+@app.post("/api/projects/{project_id}/productions")
+def create_production(project_id: str, data: ProductionIn, user=Depends(auth.current_user)):
+    _own_project(project_id, user)
+    if data.engine not in ENGINES:
+        raise HTTPException(422, f"Motor inválido. Opções: {list(ENGINES)}")
+    # Produto: 5–30 min. Abaixo de 5 só em modo teste explícito (duration_minutes < 5).
+    prod = {"id": db.uid(), "project_id": project_id, "owner_id": user["id"],
+            "title": data.title, "idea": data.idea, "script": data.script,
+            "style": data.style, "aspect": data.aspect,
+            "duration_seconds": int(round(data.duration_minutes * 60)),
+            "engine": data.engine, "status": "queued", "progress": 0,
+            "stage": "Na fila", "bible_json": None, "output_path": None,
+            "srt_path": None, "qc_json": None, "error": None,
+            "created_at": db.now(), "updated_at": db.now()}
+    db.insert("productions", prod)
+    db.event(prod["id"], "Sistema", "Produção criada e colocada na fila.")
+    pipeline.enqueue(prod["id"])
+    return prod
+
+def _own_production(pid, user):
+    p = db.one("SELECT * FROM productions WHERE id=? AND owner_id=?", (pid, user["id"]))
+    if not p:
+        raise HTTPException(404, "Produção não encontrada")
+    return p
+
+@app.get("/api/productions")
+def list_productions(user=Depends(auth.current_user)):
+    return db.q("SELECT * FROM productions WHERE owner_id=? ORDER BY created_at DESC",
+                (user["id"],))
+
+@app.get("/api/productions/{pid}")
+def get_production(pid: str, user=Depends(auth.current_user)):
+    prod = _own_production(pid, user)
+    prod["bible"] = db.loads(prod.pop("bible_json"), None)
+    prod["qc"] = db.loads(prod.pop("qc_json"), None)
+    prod["scenes"] = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
+    for s in prod["scenes"]:
+        s["character_names"] = db.loads(s["character_names"], [])
+        s["keyframe_url"] = f"/api/productions/{pid}/scenes/{s['id']}/keyframe" \
+            if s.get("keyframe_path") else None
+    prod["events"] = db.q("SELECT * FROM events WHERE production_id=? ORDER BY created_at", (pid,))
+    prod["video_url"] = f"/api/productions/{pid}/video" if prod.get("output_path") else None
+    return prod
+
+@app.post("/api/productions/{pid}/retry")
+def retry(pid: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    db.update("productions", pid, {"status": "queued", "stage": "Retomando", "error": None})
+    pipeline.enqueue(pid)
+    return {"status": "queued"}
+
+@app.post("/api/productions/{pid}/scenes/{scene_id}/regenerate")
+def regenerate(pid: str, scene_id: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    if not pipeline.regenerate_scene(pid, scene_id):
+        raise HTTPException(404, "Cena não encontrada")
+    return {"status": "queued", "scene_id": scene_id}
+
+@app.get("/api/productions/{pid}/video")
+def video(pid: str, user=Depends(auth.current_user)):
+    prod = _own_production(pid, user)
+    if not prod.get("output_path") or not Path(prod["output_path"]).exists():
+        raise HTTPException(404, "Vídeo ainda não está pronto")
+    return FileResponse(prod["output_path"], media_type="video/mp4",
+                        filename=f"{prod['title']}.mp4")
+
+@app.get("/api/productions/{pid}/subtitles")
+def subtitles(pid: str, user=Depends(auth.current_user)):
+    prod = _own_production(pid, user)
+    if not prod.get("srt_path") or not Path(prod["srt_path"]).exists():
+        raise HTTPException(404, "Legendas ainda não estão prontas")
+    return FileResponse(prod["srt_path"], media_type="text/plain", filename="legendas.srt")
+
+@app.get("/api/productions/{pid}/scenes/{scene_id}/keyframe")
+def keyframe(pid: str, scene_id: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    scene = db.one("SELECT * FROM scenes WHERE id=? AND production_id=?", (scene_id, pid))
+    if not scene or not scene.get("keyframe_path") or not Path(scene["keyframe_path"]).exists():
+        raise HTTPException(404, "Keyframe não encontrado")
+    return FileResponse(scene["keyframe_path"], media_type="image/jpeg")
+
+# interface web (servida pelo próprio backend no MVP)
+app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")

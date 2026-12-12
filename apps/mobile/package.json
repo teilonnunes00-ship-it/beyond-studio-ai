@@ -1,0 +1,1 @@
+{"dependencies":{"expo":"~52.0.0","react":"18.3.1","react-native":"0.76.5"},"main":"node_modules/expo/AppEntry.js","name":"beyond-studio-ai-mobile","scripts":{"android":"expo start --android","ios":"expo start --ios","start":"expo start"},"version":"0.1.0"}

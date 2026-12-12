@@ -1,0 +1,36 @@
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://beyond:beyond@postgres:5432/beyond
+      REDIS_URL: redis://redis:6379/0
+      COMFYUI_URL: http://comfyui:8188
+      BEYOND_DATA_DIR: /data
+    volumes: ["beyond-data:/data"]
+    depends_on: [postgres, redis]
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: beyond
+      POSTGRES_PASSWORD: beyond
+      POSTGRES_DB: beyond
+    volumes: ["beyond-pg:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+  # Worker GPU de difusão (perfil opcional): requer NVIDIA Container Toolkit.
+  # A imagem do ComfyUI deve ser construída a partir do repositório oficial
+  # (GPL-3.0) com os modelos Wan 2.2 baixados para o volume.
+  comfyui:
+    profiles: ["gpu"]
+    image: comfyui-local:latest
+    command: ["python", "main.py", "--listen", "0.0.0.0", "--port", "8188"]
+    volumes: ["beyond-models:/comfyui/models"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+volumes:
+  beyond-data:
+  beyond-pg:
+  beyond-models:

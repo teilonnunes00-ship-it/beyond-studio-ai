@@ -1,0 +1,61 @@
+import os, sys, tempfile, unittest
+from pathlib import Path
+
+# banco/storage isolados para o teste
+tmp = tempfile.mkdtemp(prefix="beyond-test-")
+os.environ["BEYOND_DATA_DIR"] = tmp
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.app import agents, db, pipeline  # noqa: E402
+
+class TestAgents(unittest.TestCase):
+    def test_scene_count_scales_with_duration(self):
+        chars = [{"name": "Caio", "seed": 7}]
+        scenes, _ = agents.roteirista("Um herói e sua chama", "", 300, chars, "serie")
+        self.assertEqual(len(scenes), 50)  # 5 min / 6 s
+        scenes, _ = agents.roteirista("Um herói e sua chama", "", 1800, chars, "serie")
+        self.assertEqual(len(scenes), 300)  # 30 min
+
+    def test_character_bible_in_every_prompt(self):
+        chars = [{"name": "Caio", "seed": 7, "appearance": "cabelo cacheado",
+                  "wardrobe": "moletom bordô", "age_visual": "23 anos"}]
+        scenes, _ = agents.roteirista("ideia", "", 60, chars, "cinematografico")
+        scenes = agents.diretor(scenes, 60)
+        scenes = agents.continuidade(scenes, chars)
+        scenes = agents.produtor_visual(scenes, chars,
+                                        agents.diretor_de_arte("cinematografico", "9:16"))
+        for s in scenes:
+            self.assertIn("Caio", s["prompt"])
+            self.assertIn("moletom bordô", s["prompt"])
+        self.assertEqual(scenes[0]["seed"], 7)  # seed-base do elenco
+
+class TestEndToEnd(unittest.TestCase):
+    def test_full_production_produces_mp4(self):
+        db.init()
+        user = {"id": db.uid(), "email": "teste@beyond.ai", "name": "Teste",
+                "password_hash": "x", "created_at": db.now()}
+        db.insert("users", user)
+        project = {"id": db.uid(), "owner_id": user["id"], "title": "Teste",
+                   "idea": "Uma chama que guarda um segredo", "style": "cinematografico",
+                   "aspect": "9:16", "created_at": db.now(), "updated_at": db.now()}
+        db.insert("projects", project)
+        prod = {"id": db.uid(), "project_id": project["id"], "owner_id": user["id"],
+                "title": "Teste", "idea": project["idea"], "script": "",
+                "style": "cinematografico", "aspect": "9:16", "duration_seconds": 18,
+                "engine": "local_preview", "status": "queued", "progress": 0,
+                "stage": "", "bible_json": None, "output_path": None, "srt_path": None,
+                "qc_json": None, "error": None, "created_at": db.now(),
+                "updated_at": db.now()}
+        db.insert("productions", prod)
+        pipeline.run_production(prod["id"])
+        final = db.one("SELECT * FROM productions WHERE id=?", (prod["id"],))
+        self.assertEqual(final["status"], "done", final.get("error"))
+        self.assertTrue(Path(final["output_path"]).exists())
+        self.assertTrue(Path(final["srt_path"]).exists())
+        qc = db.loads(final["qc_json"])
+        self.assertAlmostEqual(qc["duration_seconds"], 18, delta=2)
+        self.assertTrue(qc["has_audio"])
+        self.assertEqual((qc["width"], qc["height"]), (720, 1280))
+
+if __name__ == "__main__":
+    unittest.main()

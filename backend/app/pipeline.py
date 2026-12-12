@@ -1,0 +1,213 @@
+"""Orquestração da produção: agentes → clipes → montagem → QC.
+
+Fila em processo no MVP (thread pool). A interface (enqueue/resume) é a mesma
+que um worker Celery/RQ com Redis usaria em produção — ver docs/ARCHITECTURE.md.
+Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
+"""
+import json, subprocess, threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from . import agents, config, db
+from .engines import ENGINES
+
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="beyond")
+_running = set()
+_lock = threading.Lock()
+
+def enqueue(production_id):
+    with _lock:
+        if production_id in _running:
+            return False
+        _running.add(production_id)
+    _executor.submit(_run_guarded, production_id)
+    return True
+
+def resume_pending():
+    rows = db.q("SELECT id FROM productions WHERE status IN ('queued','running','planning')")
+    for r in rows:
+        db.update("productions", r["id"], {"status": "queued", "stage": "retomando após reinício"})
+        enqueue(r["id"])
+    return len(rows)
+
+def _run_guarded(production_id):
+    try:
+        run_production(production_id)
+    except Exception as e:  # registra e não derruba o worker
+        db.update("productions", production_id,
+                  {"status": "failed", "error": str(e)[:1000], "updated_at": db.now()})
+        db.event(production_id, "Sistema", f"Falha: {e}")
+    finally:
+        with _lock:
+            _running.discard(production_id)
+
+def _set(pid, **kw):
+    kw["updated_at"] = db.now()
+    db.update("productions", pid, kw)
+
+def plan(pid):
+    """Roda os agentes 1–6 e grava bíblia + cenas (se ainda não existirem)."""
+    prod = db.one("SELECT * FROM productions WHERE id=?", (pid,))
+    existing = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
+    if existing and prod.get("bible_json"):
+        return prod, existing
+    characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
+                      (prod["project_id"],))
+    if not characters:
+        hero = {"id": db.uid(), "project_id": prod["project_id"], "name": "Protagonista",
+                "role": "protagonista", "age_visual": "28 anos",
+                "appearance": "rosto marcante e expressivo", "hair": "cabelo escuro curto",
+                "wardrobe": "jaqueta bordô e camiseta escura", "traits": "olhar intenso",
+                "personality": "determinado e sensível", "voice": "narrador_ptbr",
+                "reference_notes": "ficha padrão criada pelo Diretor de Arte",
+                "seed": agents.seed_for(prod["title"] + "Protagonista"), "color": "#ffaa3c",
+                "created_at": db.now()}
+        db.insert("characters", hero)
+        characters = [hero]
+        db.event(pid, "Diretor de Arte", "Nenhum personagem cadastrado: criei a ficha do Protagonista.")
+    _set(pid, status="planning", stage="Roteirista escrevendo", progress=5)
+    scenes, origin = agents.roteirista(prod["idea"], prod["script"],
+                                       prod["duration_seconds"], characters, prod["style"])
+    db.event(pid, "Roteirista", f"{len(scenes)} cenas criadas (origem: {origin}).")
+    scenes = agents.diretor(scenes, prod["duration_seconds"])
+    db.event(pid, "Diretor", "Sequências, câmeras e durações definidas.")
+    art = agents.diretor_de_arte(prod["style"], prod["aspect"])
+    db.event(pid, "Diretor de Arte", f"Estilo {prod['style']}, paleta e grade fixadas.")
+    scenes = agents.continuidade(scenes, characters)
+    db.event(pid, "Continuidade", "Identidade, figurino e transições travados na bíblia.")
+    scenes = agents.produtor_visual(scenes, characters, art)
+    db.event(pid, "Produtor Visual", "Prompts com ficha de personagem e seeds fixos gerados.")
+    audio_plan = agents.diretor_de_audio(scenes, characters)
+    db.event(pid, "Diretor de Áudio", f"Vozes: {audio_plan['voices']}. {audio_plan['tts']}")
+    bible = agents.build_bible(prod["idea"], prod["style"], prod["aspect"],
+                               prod["duration_seconds"], characters, origin)
+    bible["audio_plan"] = audio_plan
+    for s in scenes:
+        db.insert("scenes", {
+            "id": db.uid(), "production_id": pid, "idx": s["idx"],
+            "sequence_name": s["sequence_name"], "title": s["title"],
+            "location": s["location"], "action": s["action"],
+            "narration": s.get("narration", ""), "dialogue": s.get("dialogue", ""),
+            "camera": s["camera"], "prompt": s["prompt"],
+            "negative_prompt": s["negative_prompt"],
+            "duration_seconds": s["duration_seconds"],
+            "character_names": db.dumps(s["character_names"]),
+            "continuity": s["continuity"], "status": "pending",
+            "clip_path": None, "keyframe_path": None, "seed": s["seed"], "error": None})
+    _set(pid, bible_json=db.dumps(bible), progress=15, stage="Planejamento pronto")
+    return db.one("SELECT * FROM productions WHERE id=?", (pid,)), \
+        db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
+
+def run_production(pid):
+    prod, scenes = plan(pid)
+    characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
+                      (prod["project_id"],))
+    engine = ENGINES.get(prod["engine"])
+    if not engine:
+        raise RuntimeError(f"Motor desconhecido: {prod['engine']}")
+    health = engine.health()
+    if not health["available"]:
+        raise RuntimeError(health["detail"])
+    workdir = config.STORAGE_DIR / pid
+    workdir.mkdir(parents=True, exist_ok=True)
+    _set(pid, status="running", stage=f"Gerando clipes ({engine.label})", error=None)
+    total = len(scenes)
+    for i, scene in enumerate(scenes):
+        if scene["status"] == "done" and scene["clip_path"] and Path(scene["clip_path"]).exists():
+            continue  # retomada: não regenera o que já ficou pronto
+        db.update("scenes", scene["id"], {"status": "generating", "error": None})
+        try:
+            result = engine.generate_clip(scene, characters, prod["aspect"], workdir)
+            db.update("scenes", scene["id"], {"status": "done",
+                      "clip_path": result["clip_path"],
+                      "keyframe_path": result.get("keyframe_path")})
+            db.event(pid, "Produtor Visual", f"Cena {scene['idx']+1}/{total} pronta.")
+        except Exception as e:
+            db.update("scenes", scene["id"], {"status": "failed", "error": str(e)[:500]})
+            raise RuntimeError(f"Cena {scene['idx']+1} falhou: {e}")
+        _set(pid, progress=15 + int(65 * (i + 1) / total),
+             stage=f"Cena {i+1} de {total} gerada")
+    _set(pid, stage="Editor montando o vídeo final", progress=85)
+    output, srt = assemble(pid, prod)
+    db.event(pid, "Editor", "Montagem concluída com transições e legendas.")
+    _set(pid, stage="Controle de qualidade verificando", progress=93)
+    qc = quality_control(pid, prod, output)
+    db.event(pid, "Controle de Qualidade",
+             f"Duração {qc['duration_seconds']}s, {qc['scenes_done']}/{qc['scenes_total']} cenas, "
+             f"áudio: {'sim' if qc['has_audio'] else 'não'}, problemas: {qc['issues'] or 'nenhum'}.")
+    _set(pid, status="done" if not qc["critical"] else "failed",
+         stage="Vídeo pronto" if not qc["critical"] else "QC encontrou problema crítico",
+         progress=100, output_path=str(output), srt_path=str(srt), qc_json=db.dumps(qc))
+
+def assemble(pid, prod):
+    scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
+    workdir = config.STORAGE_DIR / pid
+    list_file = workdir / "concat.txt"
+    list_file.write_text("".join(f"file '{Path(s['clip_path']).resolve()}'\n" for s in scenes))
+    output = workdir / "final.mp4"
+    r = subprocess.run([config.FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
+    srt = workdir / "final.srt"
+    srt.write_text(make_srt(scenes), encoding="utf-8")
+    return output, srt
+
+def _ts(seconds):
+    ms = int(round(seconds * 1000))
+    h, ms = divmod(ms, 3600000); m, ms = divmod(ms, 60000); s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+def make_srt(scenes):
+    out, t = [], 0.0
+    for i, s in enumerate(scenes, 1):
+        dur = float(s["duration_seconds"])
+        text = (s.get("dialogue") or s.get("narration") or "").strip()
+        if text:
+            out.append(f"{i}\n{_ts(t)} --> {_ts(t + dur)}\n{text}\n")
+        t += dur
+    return "\n".join(out)
+
+def quality_control(pid, prod, output: Path):
+    scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
+    issues, critical = [], []
+    probe = {}
+    r = subprocess.run([config.FFPROBE, "-v", "quiet", "-print_format", "json",
+                        "-show_format", "-show_streams", str(output)],
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        probe = json.loads(r.stdout)
+    duration = float(probe.get("format", {}).get("duration", 0))
+    streams = probe.get("streams", [])
+    video = next((s for s in streams if s["codec_type"] == "video"), {})
+    has_audio = any(s["codec_type"] == "audio" for s in streams)
+    if not video:
+        critical.append("sem faixa de vídeo")
+    if not has_audio:
+        issues.append("sem faixa de áudio")
+    if abs(duration - prod["duration_seconds"]) > max(3, prod["duration_seconds"] * 0.05):
+        issues.append(f"duração {duration:.1f}s difere do alvo {prod['duration_seconds']}s")
+    done = sum(1 for s in scenes if s["status"] == "done")
+    if done != len(scenes):
+        critical.append(f"{len(scenes)-done} cena(s) incompleta(s)")
+    bible = db.loads(prod.get("bible_json"), {}) or {}
+    for c in bible.get("characters", []):
+        missing = [s["idx"] + 1 for s in scenes if c["name"] not in (s["prompt"] or "")]
+        if missing:
+            issues.append(f"{c['name']} ausente do prompt das cenas {missing[:5]}")
+    return {"duration_seconds": round(duration, 2), "target_seconds": prod["duration_seconds"],
+            "width": video.get("width"), "height": video.get("height"),
+            "has_audio": has_audio, "scenes_done": done, "scenes_total": len(scenes),
+            "issues": issues, "critical": critical,
+            "file_size_mb": round(output.stat().st_size / 1e6, 2) if output.exists() else 0}
+
+def regenerate_scene(pid, scene_id):
+    scene = db.one("SELECT * FROM scenes WHERE id=? AND production_id=?", (scene_id, pid))
+    if not scene:
+        return False
+    db.update("scenes", scene_id, {"status": "pending", "clip_path": None})
+    _set(pid, status="queued", stage=f"Regenerando cena {scene['idx']+1}", progress=10)
+    db.event(pid, "Editor", f"Cena {scene['idx']+1} marcada para regeneração (seed novo).")
+    db.update("scenes", scene_id, {"seed": (scene["seed"] or 0) + 1000})
+    return enqueue(pid)
