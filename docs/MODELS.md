@@ -81,3 +81,13 @@ pipeline escolhe o primeiro motor disponível na cadeia
 Wan → LTX → CogVideoX → SkyReels → Hunyuan → Previz local, registrando a
 escolha no diário dos agentes. Assim, rascunho roda no modelo barato,
 render final no melhor, e nada trava por falta de GPU.
+
+## Ligado nesta máquina (12 dez 2026)
+
+- **Voz Kokoro-82M pt-BR** (`scripts/tts_kokoro.py`, vozes pf_dora/pm_alex/pm_santa) via `TTS_COMMAND` no `.env`; velocidade ajustada p/ caber na cena.
+- **Whisper base CPU int8** (`scripts/whisper_srt.py`) via `WHISPER_COMMAND` — legendas automáticas/QC.
+- **Roteirista Qwen3-1.7B GGUF Q8_0** via llama.cpp (`scripts/start_llm.sh`, porta 8081, `LLM_BASE_URL` no `.env`). Modelo pequeno: se o JSON vier inválido, cai p/ motor local e a origem fica registrada.
+- **Trilha de banco livre** (`scripts/music_stock.py`, Openverse/Freesound CC comercial+modificação) via `MUSIC_COMMAND`, por clima da cena, com atribuição impressa.
+- **Bancos gratuitos** (`backend/app/stock.py`, `GET /api/stock/search?type=image|video|audio&q=...` e painel na interface): Openverse (imagem/áudio CC) e Wikimedia Commons (imagem/vídeo) sem chave; Pexels/Pixabay entram com `PEXELS_API_KEY`/`PIXABAY_API_KEY` gratuitas do usuário. Fundo de cena pode vir do banco (`BEYOND_STOCK_BG=1`), com fallback p/ cenário desenhado.
+- **Ainda aguardando GPU/setup:** Wan/LTX/CogVideoX/SkyReels/Hunyuan/FLUX (workflow ComfyUI), ACE-Step (música gerada; hoje a trilha é de banco), Chatterbox/Qwen3-TTS (clonagem), Real-ESRGAN/RIFE.
+- Modelos locais ficam em `models/` (fora do git/zip): kokoro-v1.0.onnx, voices-v1.0.bin, whisper/, qwen3-1.7b-q8_0.gguf.

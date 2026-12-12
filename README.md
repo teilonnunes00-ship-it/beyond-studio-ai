@@ -58,7 +58,7 @@ Demo por linha de comando (cria usuário, projeto, personagem e produção de te
 | `COMFYUI_URL` | URL do servidor ComfyUI (padrão `http://127.0.0.1:8188`) |
 | `COMFYUI_WORKFLOW` | Workflow Wan em formato API com placeholders (ver `workflows/README.md`) |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | Roteirista via LLM (ex. Ollama `http://127.0.0.1:11434/v1`, `qwen3:8b`) |
-| `TTS_COMMAND` | Comando de TTS com `{text_file} {out_file} {voice}` (ex. Kokoro/Piper) |
+| `TTS_COMMAND` | Comando de TTS com `{text_file} {out_file} {voice} {duration}` (Kokoro ligado via `.env`) |
 | `BEYOND_DATA_DIR` | Onde ficam banco e vídeos (padrão `./data`) |
 | `DATABASE_URL` / `REDIS_URL` | Produção: PostgreSQL + fila Redis (ver `docs/ARCHITECTURE.md`) |
 
@@ -85,3 +85,14 @@ docker-compose.yml  API + PostgreSQL + Redis (+ perfil GPU para ComfyUI)
   é o TTS recomendado.
 - Consistência de personagem por difusão depende de imagem de referência/LoRA no workflow
   do ComfyUI; a plataforma já injeta a ficha completa + seed fixo em todos os prompts.
+
+
+## Complementos ligados (voz, música, legendas, bancos)
+
+Com o `.env` desta máquina, o Beyond já usa: **Kokoro-82M** (voz pt-BR),
+**Whisper base** (legendas automáticas), **Qwen3-1.7B local** (roteirista,
+suba com `scripts/start_llm.sh`), **trilha de banco livre** por clima e
+**bancos gratuitos de imagem/vídeo/áudio** (Openverse + Wikimedia sem chave;
+Pexels/Pixabay com chave gratuita) em `GET /api/stock/search` e no painel
+"Bancos gratuitos" da interface. Fundo de cena pode vir do banco com
+`BEYOND_STOCK_BG=1`. Detalhes e licenças em `docs/MODELS.md`.

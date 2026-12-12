@@ -359,7 +359,27 @@ def make_keyframe(scene, characters, aspect, out_path: Path):
     cx, cy, cr = w * rng.uniform(0.68, 0.84), h * 0.20, min(w, h) * 0.075
     d.ellipse([cx-cr*2.6, cy-cr*2.6, cx+cr*2.6, cy+cr*2.6], fill=accent + (36,))
     d.ellipse([cx-cr, cy-cr, cx+cr, cy+cr], fill=accent + (235,))
-    horizon = _draw_environment(d, w, h, scene, top, bottom, accent, rng)
+    horizon = h * 0.78
+    stock_used = False
+    if config.STOCK_BACKGROUND:
+        try:
+            from . import stock as _stock
+            bg_path, _item = _stock.background_for_location(scene["location"])
+            if bg_path:
+                from PIL import ImageFilter as _IF
+                bg = Image.open(bg_path).convert("RGB")
+                scale_bg = max(w / bg.width, h / bg.height)
+                bg = bg.resize((int(bg.width*scale_bg)+1, int(bg.height*scale_bg)+1))
+                left, top_px = (bg.width-w)//2, (bg.height-h)//2
+                bg = bg.crop((left, top_px, left+w, top_px+h)).filter(_IF.GaussianBlur(2))
+                img = Image.blend(img, bg, 0.82)
+                img = Image.blend(img, Image.new("RGB", (w, h), (8, 8, 20)), 0.38)
+                d = ImageDraw.Draw(img, "RGBA")
+                stock_used = True
+        except Exception:
+            stock_used = False
+    if not stock_used:
+        horizon = _draw_environment(d, w, h, scene, top, bottom, accent, rng)
 
     chars = characters or [{"name": "Protagonista", "color": "#7a1f2b"}]
     humans = [c for c in chars if not _is_flame(c)][:3]
@@ -454,7 +474,41 @@ def _run(cmd):
     return r
 
 def make_audio(scene, duration, out_path: Path):
-    """Cama musical gerada + narração TTS se TTS_COMMAND estiver configurado."""
+    """Trilha (banco livre se MUSIC_COMMAND, senão cama gerada) + voz TTS."""
+    if config.MUSIC_COMMAND:
+        music = out_path.with_name(out_path.stem + "_music.wav")
+        cmd = config.MUSIC_COMMAND.format(mood=scene.get("music_mood", "contemplativo"),
+                                          duration=duration, out_file=str(music))
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=180)
+        if r.returncode == 0 and music.exists():
+            return _mix_voice(scene, duration, out_path, music)
+    return _chord_bed(scene, duration, out_path)
+
+def _mix_voice(scene, duration, out_path, music_path):
+    text = (scene.get("dialogue") or scene.get("narration") or "").strip()
+    narration = None
+    if config.TTS_COMMAND and text:
+        txt = out_path.with_suffix(".txt")
+        txt.write_text(text, encoding="utf-8")
+        narration = out_path.with_name(out_path.stem + "_voice.wav")
+        cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
+                                        voice=scene.get("voice", "narrador_ptbr"),
+                                        duration=duration)
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or not narration.exists():
+            narration = None
+    if narration:
+        _run([config.FFMPEG, "-y", "-i", str(music_path), "-i", str(narration),
+              "-filter_complex",
+              "[1]aresample=44100,apad,atrim=0:%s,volume=1.0[voice];"
+              "[0][voice]amix=inputs=2:duration=first:normalize=0[out]" % duration,
+              "-map", "[out]", "-t", str(duration), "-ar", "44100", str(out_path)])
+        return out_path, True
+    _run([config.FFMPEG, "-y", "-i", str(music_path), "-t", str(duration),
+          "-ar", "44100", str(out_path)])
+    return out_path, False
+
+def _chord_bed(scene, duration, out_path: Path):
     freqs = MOOD_CHORDS.get(scene.get("music_mood", "contemplativo"), MOOD_CHORDS["contemplativo"])
     inputs, filters = [], []
     for i, f in enumerate(freqs):
@@ -468,7 +522,8 @@ def make_audio(scene, duration, out_path: Path):
         txt.write_text(text, encoding="utf-8")
         narration = out_path.with_name(out_path.stem + "_voice.wav")
         cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
-                                        voice=scene.get("voice", "narrador_ptbr"))
+                                        voice=scene.get("voice", "narrador_ptbr"),
+                                        duration=duration)
         r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
         if r.returncode != 0 or not narration.exists():
             narration = None  # degrada para cama musical; QC registra ausência de voz

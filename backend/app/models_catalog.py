@@ -12,8 +12,8 @@ from . import config
 # stage: etapa do pipeline · integration: como o Beyond chama o modelo
 CATALOG = [
     # ---- roteiro / planejamento ----
-    {"id": "qwen3", "stage": "roteiro", "name": "Qwen3 (8B/14B)",
-     "license": "Apache-2.0", "hardware": "CPU forte ou GPU 8 GB+ (Ollama/vLLM)",
+    {"id": "qwen3", "stage": "roteiro", "name": "Qwen3-1.7B local (GGUF, CPU)",
+     "license": "Apache-2.0", "hardware": "CPU nesta máquina (llama.cpp); 8B+ pede GPU",
      "role": "Roteirista e planejador de cenas em pt-BR",
      "integration": "llm", "env": "LLM_BASE_URL"},
     # ---- keyframe / imagem ----
@@ -69,12 +69,34 @@ CATALOG = [
      "license": "Apache-2.0 (código e pesos)",
      "hardware": "GPU (rápido em 4090; CPU é lento)",
      "role": "Trilha sonora original por clima da cena. (MusicGen foi descartado: pesos CC-BY-NC, não-comercial)",
+     "integration": "command", "env": "MUSIC_COMMAND_ACE"},
+    {"id": "musica-banco", "stage": "musica", "name": "Trilha de banco livre (Openverse/Freesound CC)",
+     "license": "Creative Commons por faixa (crédito ao autor)",
+     "hardware": "internet", "role": "Trilha pronta por clima da cena, já ligada via MUSIC_COMMAND",
      "integration": "command", "env": "MUSIC_COMMAND"},
     # ---- legenda / transcrição ----
-    {"id": "whisper", "stage": "legenda", "name": "Whisper large-v3-turbo",
+    {"id": "whisper", "stage": "legenda", "name": "Whisper base (CPU int8)",
      "license": "MIT", "hardware": "CPU (small) a GPU (large)",
      "role": "Legendas automáticas sincronizadas e QC de fala",
      "integration": "command", "env": "WHISPER_COMMAND"},
+    # ---- bancos gratuitos (prontos, sem chave) ----
+    {"id": "openverse", "stage": "banco_imagem", "name": "Openverse (CC comercial+modificação)",
+     "license": "Creative Commons por item (crédito ao autor)",
+     "hardware": "internet", "role": "Banco de imagens livres p/ fundo de cena e referência",
+     "integration": "builtin", "env": ""},
+    {"id": "wikimedia", "stage": "banco_video", "name": "Wikimedia Commons",
+     "license": "Livre por item (ver página do arquivo)",
+     "hardware": "internet", "role": "Banco de vídeos e imagens livres",
+     "integration": "builtin", "env": ""},
+    {"id": "openverse-audio", "stage": "banco_audio", "name": "Openverse/Freesound (CC)",
+     "license": "Creative Commons por item (crédito ao autor)",
+     "hardware": "internet", "role": "Banco de músicas/sons livres p/ trilha",
+     "integration": "builtin", "env": ""},
+    {"id": "pexels-pixabay", "stage": "banco_video", "name": "Pexels + Pixabay",
+     "license": "Licença própria de cada banco",
+     "hardware": "internet + chave gratuita do usuário",
+     "role": "Vídeo/imagem de stock de alta qualidade (defina PEXELS_API_KEY/PIXABAY_API_KEY)",
+     "integration": "command", "env": "PEXELS_API_KEY"},
     # ---- pós-produção ----
     {"id": "real-esrgan", "stage": "upscale", "name": "Real-ESRGAN",
      "license": "BSD-3-Clause", "hardware": "GPU (CPU funciona, lento)",

@@ -4,6 +4,10 @@ from pathlib import Path
 # banco/storage isolados para o teste
 tmp = tempfile.mkdtemp(prefix="beyond-test-")
 os.environ["BEYOND_DATA_DIR"] = tmp
+# testes rápidos e offline: sem LLM/TTS/música/banco (integrações testadas à parte)
+for _k in ("LLM_BASE_URL", "TTS_COMMAND", "MUSIC_COMMAND", "WHISPER_COMMAND"):
+    os.environ[_k] = ""
+os.environ["BEYOND_STOCK_BG"] = "0"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.app import agents, db, pipeline  # noqa: E402
@@ -83,3 +87,18 @@ class TestModelCatalog(unittest.TestCase):
         # sem ComfyUI/GPU nesta máquina, só o previz está disponível
         available = [n for n in VIDEO_FALLBACK_CHAIN if ENGINES[n].health()["available"]]
         self.assertEqual(available, ["local_preview"])
+
+class TestStockAndScript(unittest.TestCase):
+    def test_location_query_mapping(self):
+        from backend.app.stock import query_for_location, MOOD_QUERIES
+        self.assertIn("corridor", query_for_location("Corredor antigo"))
+        self.assertIn("forest", query_for_location("Floresta enevoada"))
+        self.assertTrue(MOOD_QUERIES)
+
+    def test_multiline_idea_becomes_scenes(self):
+        from backend.app import agents
+        idea = "Caio entra no corredor.\nBrasa ri no ombro dele.\nLia chega com um nome."
+        scenes, origin = agents.roteirista(idea, "", 30, [{"name": "Caio"}], "cinematografico")
+        self.assertEqual(origin, "roteiro_do_usuario")
+        self.assertIn("corredor", scenes[0]["narration"])
+        self.assertNotIn("Lia chega", scenes[0]["narration"])

@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, pipeline
+from . import agents, auth, config, db, pipeline, stock
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
 
@@ -49,6 +49,14 @@ def models():
             "available": sum(1 for m in catalog if m["available"]),
             "total": len(catalog),
             "video_fallback_chain": VIDEO_FALLBACK_CHAIN}
+
+@app.get("/api/stock/search")
+def stock_search(type: str = "image", q: str = "cinematic city night", limit: int = 8):
+    """Bancos gratuitos de imagem/vídeo/áudio (Openverse, Wikimedia; Pexels/Pixabay com chave)."""
+    try:
+        return stock.search(type, q, limit=max(1, min(limit, 20)))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 # ---- usuários ----
 @app.post("/api/auth/register")

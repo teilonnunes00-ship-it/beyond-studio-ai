@@ -65,14 +65,21 @@ def roteirista(idea, script, duration_seconds, characters, style):
         except Exception:
             pass  # cai para o motor local; a origem registrada mostra isso
     hero = characters[0]["name"] if characters else "o protagonista"
-    if script and len(script.strip()) > 80:
+    # ideia em várias linhas = roteiro por cenas (uma linha por beat)
+    idea_lines = [ln.strip() for ln in (idea or "").splitlines() if ln.strip()]
+    if not script and len(idea_lines) >= 3:
+        script = idea
+    if script and (len(script.strip()) > 80 or "\n" in script.strip()):
         chunks = _split_script(script, target)
         scenes = []
         for i, chunk in enumerate(chunks):
+            location = next((loc for loc in LOCATIONS
+                             if loc.split()[0].lower() in chunk.lower()),
+                            LOCATIONS[i % len(LOCATIONS)])
             scenes.append({
                 "title": f"Cena {i+1}",
-                "location": LOCATIONS[i % len(LOCATIONS)],
-                "action": f"{hero} vive o momento descrito no roteiro",
+                "location": location,
+                "action": chunk,
                 "narration": chunk,
                 "dialogue": "",
             })
@@ -113,13 +120,13 @@ def _llm_scenes(idea, script, target, characters, style):
         f"para um vídeo de estilo {style}. Ideia: {idea}. Roteiro base: {script or 'nenhum'}. "
         f"Personagens: {chars or 'crie um protagonista'}. "
         'Responda SOMENTE JSON: {"scenes":[{"title":"","location":"","action":"",'
-        '"narration":"","dialogue":""}]}')
+        '"narration":"","dialogue":""}]} /no_think')
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {}
     client = httpx.Client(trust_env=not any(h in config.LLM_BASE_URL for h in ("127.0.0.1","localhost")))
     r = client.post(f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions",
                    json={"model": config.LLM_MODEL,
                          "messages": [{"role": "user", "content": prompt}],
-                         "temperature": 0.8},
+                         "temperature": 0.8, "max_tokens": 1200},
                    headers=headers, timeout=180)
     r.raise_for_status()
     text = r.json()["choices"][0]["message"]["content"]

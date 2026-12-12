@@ -2,6 +2,17 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def _load_dotenv():
+    env_file = ROOT / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+_load_dotenv()
 DATA_DIR = Path(os.getenv("BEYOND_DATA_DIR", ROOT / "data"))
 STORAGE_DIR = DATA_DIR / "storage"
 DB_PATH = Path(os.getenv("BEYOND_DB_PATH", DATA_DIR / "beyond.db"))
@@ -16,6 +27,9 @@ LLM_MODEL = os.getenv("LLM_MODEL", "qwen3:8b")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 # TTS opcional: comando que recebe {text_file} {out_file} {voice}
 TTS_COMMAND = os.getenv("TTS_COMMAND", "")
+MUSIC_COMMAND = os.getenv("MUSIC_COMMAND", "")
+WHISPER_COMMAND = os.getenv("WHISPER_COMMAND", "")
+STOCK_BACKGROUND = os.getenv("BEYOND_STOCK_BG", "") == "1"
 FFMPEG = os.getenv("FFMPEG", "ffmpeg")
 FFPROBE = os.getenv("FFPROBE", "ffprobe")
 SECRET = os.getenv("BEYOND_SECRET", "dev-secret-change-me")

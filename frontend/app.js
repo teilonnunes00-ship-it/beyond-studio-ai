@@ -142,7 +142,7 @@ async function loadModels() {
   if (!data) return;
   const stages = {roteiro:'✍️ Roteiro', keyframe:'🖼️ Keyframe', video:'🎥 Vídeo',
     voz:'🎙️ Voz', musica:'🎵 Música', legenda:'💬 Legenda', upscale:'🔍 Upscale',
-    interpolacao:'🎞️ Interpolação'};
+    interpolacao:'🎞️ Interpolação', banco_imagem:'🏦 Banco de imagem', banco_video:'🏦 Banco de vídeo', banco_audio:'🏦 Banco de áudio'};
   $('modelList').innerHTML = '';
   for (const m of data.models) {
     const div = document.createElement('div');
@@ -155,4 +155,26 @@ async function loadModels() {
     $('modelList').appendChild(div);
   }
 }
+$('stockBtn').onclick = async () => {
+  const q = $('stockQuery').value.trim() || 'cinematic city night';
+  const type = $('stockType').value;
+  $('stockResults').innerHTML = '<p class="muted">Buscando…</p>';
+  try {
+    const data = await api(`/api/stock/search?type=${type}&q=${encodeURIComponent(q)}&limit=8`);
+    $('stockResults').innerHTML = data.results.length ? '' :
+      '<p class="muted">Nada encontrado. Tente termos em inglês.</p>';
+    for (const r of data.results) {
+      const div = document.createElement('div'); div.className = 'scene';
+      div.innerHTML = `${r.thumb ? '<img alt="">' : ''}<div class="body"><b></b><br>
+        <span class="badge done"></span><br><span class="src muted"></span><br>
+        <a target="_blank" rel="noopener">Abrir arquivo ↗</a></div>`;
+      if (r.thumb) div.querySelector('img').src = r.thumb;
+      div.querySelector('b').textContent = (r.title || '').slice(0, 60);
+      div.querySelector('.badge').textContent = r.license;
+      div.querySelector('.src').textContent = `${r.source} · ${r.creator}`;
+      div.querySelector('a').href = r.url;
+      $('stockResults').appendChild(div);
+    }
+  } catch (e) { $('stockResults').innerHTML = `<p class="msg">${e.message}</p>`; }
+};
 loadHealth(); loadModels(); showApp();

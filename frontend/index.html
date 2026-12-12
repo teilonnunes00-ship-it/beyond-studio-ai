@@ -100,6 +100,20 @@
           Verde = ligado nesta máquina; cinza = aguardando setup (workflow/comando).</p>
           <div id="modelList" class="list"></div>
         </div>
+        <div class="card" style="margin-top:20px">
+          <h2>Bancos gratuitos</h2>
+          <p class="muted small">Imagem, vídeo e áudio livres (Openverse/Wikimedia; Pexels/Pixabay com sua chave).
+          Confira a licença e credite o autor ao publicar.</p>
+          <div class="row">
+            <input id="stockQuery" placeholder="fire city night" style="flex:2">
+            <select id="stockType" style="flex:1">
+              <option value="image">Imagem</option><option value="video">Vídeo</option>
+              <option value="audio">Áudio/música</option>
+            </select>
+            <button id="stockBtn" class="primary" type="button">Buscar</button>
+          </div>
+          <div id="stockResults" class="scenes" style="margin-top:14px"></div>
+        </div>
       </div>
     </div>
 
