@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import agents, auth, config, db, pipeline
 from .engines import ENGINES
+from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
 
 app = FastAPI(title="BEYOND STUDIO AI", version="0.1.0",
               description="Plataforma de produção audiovisual com IA: ideia → roteiro → "
@@ -39,6 +40,15 @@ def health():
             "engines": [e.health() for e in ENGINES.values()],
             "llm": config.LLM_MODEL if config.LLM_BASE_URL else "motor local (sem LLM configurado)",
             "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)"}
+
+@app.get("/api/models")
+def models():
+    """Catálogo de modelos gratuitos por etapa, com disponibilidade real."""
+    catalog = catalog_with_status()
+    return {"models": catalog,
+            "available": sum(1 for m in catalog if m["available"]),
+            "total": len(catalog),
+            "video_fallback_chain": VIDEO_FALLBACK_CHAIN}
 
 # ---- usuários ----
 @app.post("/api/auth/register")
@@ -103,8 +113,8 @@ def delete_character(character_id: str, user=Depends(auth.current_user)):
 @app.post("/api/projects/{project_id}/productions")
 def create_production(project_id: str, data: ProductionIn, user=Depends(auth.current_user)):
     _own_project(project_id, user)
-    if data.engine not in ENGINES:
-        raise HTTPException(422, f"Motor inválido. Opções: {list(ENGINES)}")
+    if data.engine != "auto" and data.engine not in ENGINES:
+        raise HTTPException(422, f"Motor inválido. Opções: auto, {list(ENGINES)}")
     # Produto: 5–30 min. Abaixo de 5 só em modo teste explícito (duration_minutes < 5).
     prod = {"id": db.uid(), "project_id": project_id, "owner_id": user["id"],
             "title": data.title, "idea": data.idea, "script": data.script,

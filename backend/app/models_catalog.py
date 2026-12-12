@@ -1,0 +1,126 @@
+"""Catálogo de modelos gratuitos/abertos que se complementam no pipeline.
+
+Cada etapa da produção pode usar um modelo diferente — nenhum modelo sozinho
+faz tudo bem. A disponibilidade é REAL: um modelo só aparece como disponível
+se o workflow/comando dele estiver configurado nesta máquina. Licenças foram
+pesquisadas em 12 dez 2026 (docs/MODELS.md); reconferir antes de uso comercial.
+"""
+import os
+from pathlib import Path
+from . import config
+
+# stage: etapa do pipeline · integration: como o Beyond chama o modelo
+CATALOG = [
+    # ---- roteiro / planejamento ----
+    {"id": "qwen3", "stage": "roteiro", "name": "Qwen3 (8B/14B)",
+     "license": "Apache-2.0", "hardware": "CPU forte ou GPU 8 GB+ (Ollama/vLLM)",
+     "role": "Roteirista e planejador de cenas em pt-BR",
+     "integration": "llm", "env": "LLM_BASE_URL"},
+    # ---- keyframe / imagem ----
+    {"id": "flux1-schnell", "stage": "keyframe", "name": "FLUX.1-schnell",
+     "license": "Apache-2.0", "hardware": "GPU 12 GB+ (quantizado: menos)",
+     "role": "Quadro-chave de cada cena com a referência do personagem → alimenta o image-to-video",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_FLUX"},
+    # ---- vídeo (difusão) ----
+    {"id": "wan22", "stage": "video", "name": "Wan 2.2 TI2V-5B / A14B",
+     "license": "Apache-2.0", "hardware": "GPU 8–24 GB (5B) · 80 GB oficial (A14B)",
+     "role": "Motor principal de vídeo: melhor qualidade com licença limpa",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_WAN"},
+    {"id": "ltx", "stage": "video", "name": "LTX-2.x",
+     "license": "Pesos grátis abaixo de US$ 10 mi/ano de receita",
+     "hardware": "GPU 32 GB+ (destilado quantizado: menos)",
+     "role": "Alternativa rápida com áudio sincronizado; atenção ao teto de receita",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_LTX"},
+    {"id": "cogvideox2b", "stage": "video", "name": "CogVideoX-2B",
+     "license": "Apache-2.0 (só o 2B; o 5B tem licença própria)",
+     "hardware": "GPU modesta (~4–8 GB)",
+     "role": "Rascunho barato de cena antes do render final no Wan",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_COGVIDEOX"},
+    {"id": "skyreels", "stage": "video", "name": "SkyReels-V2",
+     "license": "Skywork Community License (conferir PDF completo)",
+     "hardware": "GPU 15 GB+ (1.3B) a 51 GB (14B)",
+     "role": "Geração longa/autorregressiva para planos contínuos",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_SKYREELS"},
+    {"id": "hunyuan15", "stage": "video", "name": "HunyuanVideo 1.5",
+     "license": "Tencent Community — NÃO vale na UE/Reino Unido/Coreia do Sul",
+     "hardware": "GPU 14 GB+ com offload",
+     "role": "Alternativa de qualidade onde a licença permite",
+     "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_HUNYUAN"},
+    {"id": "local_preview", "stage": "video", "name": "Previz local do Beyond",
+     "license": "Código próprio", "hardware": "CPU (sem GPU)",
+     "role": "Storyboard animado para aprovar cena/figurino sem gastar GPU; fallback final",
+     "integration": "builtin", "env": ""},
+    # ---- voz ----
+    {"id": "kokoro", "stage": "voz", "name": "Kokoro-82M",
+     "license": "Apache-2.0", "hardware": "CPU",
+     "role": "Narração pt-BR padrão, leve e rápida",
+     "integration": "command", "env": "TTS_COMMAND"},
+    {"id": "chatterbox", "stage": "voz", "name": "Chatterbox (multilíngue)",
+     "license": "MIT (saída com marca d'água Perth)",
+     "hardware": "GPU 8 GB+",
+     "role": "Clonagem de voz do personagem a partir de amostra curta",
+     "integration": "command", "env": "TTS_COMMAND_CHATTERBOX"},
+    {"id": "qwen3-tts", "stage": "voz", "name": "Qwen3-TTS",
+     "license": "Apache-2.0", "hardware": "GPU",
+     "role": "Voz expressiva + clonagem, alternativa ao Chatterbox",
+     "integration": "command", "env": "TTS_COMMAND_QWEN"},
+    # ---- música ----
+    {"id": "ace-step", "stage": "musica", "name": "ACE-Step v1 3.5B",
+     "license": "Apache-2.0 (código e pesos)",
+     "hardware": "GPU (rápido em 4090; CPU é lento)",
+     "role": "Trilha sonora original por clima da cena. (MusicGen foi descartado: pesos CC-BY-NC, não-comercial)",
+     "integration": "command", "env": "MUSIC_COMMAND"},
+    # ---- legenda / transcrição ----
+    {"id": "whisper", "stage": "legenda", "name": "Whisper large-v3-turbo",
+     "license": "MIT", "hardware": "CPU (small) a GPU (large)",
+     "role": "Legendas automáticas sincronizadas e QC de fala",
+     "integration": "command", "env": "WHISPER_COMMAND"},
+    # ---- pós-produção ----
+    {"id": "real-esrgan", "stage": "upscale", "name": "Real-ESRGAN",
+     "license": "BSD-3-Clause", "hardware": "GPU (CPU funciona, lento)",
+     "role": "Upscale do clipe 720p → 1080p/4K no render final",
+     "integration": "command", "env": "UPSCALE_COMMAND"},
+    {"id": "rife", "stage": "interpolacao", "name": "RIFE (Practical-RIFE)",
+     "license": "MIT", "hardware": "GPU modesta",
+     "role": "Interpolação de quadros: 16/24 fps → 48/60 fps suave",
+     "integration": "command", "env": "INTERPOLATE_COMMAND"},
+]
+
+# Ordem de preferência do modo automático de vídeo (qualidade/licença/custo).
+VIDEO_FALLBACK_CHAIN = ["comfyui_wan", "comfyui_ltx", "comfyui_cogvideox",
+                        "comfyui_skyreels", "comfyui_hunyuan", "local_preview"]
+
+def workflow_path(model):
+    env_val = os.getenv(model["env"], "") if model["env"] else ""
+    if env_val:
+        return Path(env_val)
+    if model["id"] == "wan22" and config.COMFYUI_WORKFLOW:
+        return Path(config.COMFYUI_WORKFLOW)
+    return config.ROOT / "workflows" / f"{model['id']}_api_workflow.json"
+
+def availability(model):
+    """Disponibilidade real nesta máquina — nunca promete o que não está ligado."""
+    kind = model["integration"]
+    if kind == "builtin":
+        return True, "embutido, roda agora"
+    if kind == "llm":
+        return bool(config.LLM_BASE_URL), \
+            f"LLM em {config.LLM_BASE_URL}" if config.LLM_BASE_URL else \
+            "defina LLM_BASE_URL (ex.: Ollama local)"
+    if kind == "command":
+        configured = bool(os.getenv(model["env"], ""))
+        return configured, f"{model['env']} configurado" if configured else \
+            f"defina {model['env']} com o comando do modelo"
+    if kind == "comfy_workflow":
+        path = workflow_path(model)
+        exists = path.exists()
+        return exists, f"workflow em {path.name} (requer ComfyUI/GPU online)" if exists else \
+            f"exporte o workflow p/ workflows/{model['id']}_api_workflow.json ou defina {model['env']}"
+    return False, "integração desconhecida"
+
+def catalog_with_status():
+    out = []
+    for m in CATALOG:
+        available, detail = availability(m)
+        out.append({**m, "available": available, "detail": detail})
+    return out

@@ -62,8 +62,13 @@
             </select></label>
           <label>Motor
             <select id="engine">
+              <option value="auto">Automático (melhor disponível)</option>
               <option value="local_preview">Previz local (sem GPU)</option>
               <option value="comfyui_wan">ComfyUI + Wan 2.2 (GPU)</option>
+              <option value="comfyui_ltx">ComfyUI + LTX-2.x (GPU)</option>
+              <option value="comfyui_cogvideox">ComfyUI + CogVideoX-2B (rascunho)</option>
+              <option value="comfyui_skyreels">ComfyUI + SkyReels-V2 (GPU)</option>
+              <option value="comfyui_hunyuan">ComfyUI + HunyuanVideo 1.5 (GPU)</option>
             </select></label>
         </div>
         <fieldset>
@@ -84,9 +89,17 @@
         com a mesma ficha de personagem, e montadas automaticamente. Cena defeituosa pode ser regenerada sozinha.</p>
       </form>
 
-      <div class="card">
-        <h2>Minhas produções</h2>
-        <div id="productionList" class="list"></div>
+      <div>
+        <div class="card">
+          <h2>Minhas produções</h2>
+          <div id="productionList" class="list"></div>
+        </div>
+        <div class="card" style="margin-top:20px">
+          <h2>Modelos gratuitos da equipe</h2>
+          <p class="muted small">Cada etapa usa um modelo aberto diferente, um complementando o outro.
+          Verde = ligado nesta máquina; cinza = aguardando setup (workflow/comando).</p>
+          <div id="modelList" class="list"></div>
+        </div>
       </div>
     </div>
 

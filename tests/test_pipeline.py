@@ -59,3 +59,27 @@ class TestEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestModelCatalog(unittest.TestCase):
+    def test_catalog_covers_every_stage_with_license(self):
+        from backend.app.models_catalog import catalog_with_status
+        catalog = catalog_with_status()
+        stages = {m["stage"] for m in catalog}
+        self.assertTrue({"roteiro","keyframe","video","voz","musica",
+                         "legenda","upscale","interpolacao"} <= stages)
+        for m in catalog:
+            self.assertTrue(m["license"], m["id"])
+            self.assertIn("available", m)
+        # previz local é o único garantido sem setup
+        local = next(m for m in catalog if m["id"] == "local_preview")
+        self.assertTrue(local["available"])
+
+    def test_video_engines_and_fallback_chain(self):
+        from backend.app.engines import ENGINES
+        from backend.app.models_catalog import VIDEO_FALLBACK_CHAIN
+        for name in VIDEO_FALLBACK_CHAIN:
+            self.assertIn(name, ENGINES)
+        self.assertEqual(VIDEO_FALLBACK_CHAIN[-1], "local_preview")
+        # sem ComfyUI/GPU nesta máquina, só o previz está disponível
+        available = [n for n in VIDEO_FALLBACK_CHAIN if ENGINES[n].health()["available"]]
+        self.assertEqual(available, ["local_preview"])

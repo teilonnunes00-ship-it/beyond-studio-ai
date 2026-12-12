@@ -51,3 +51,33 @@ https://webdiga.com/local-text-to-speech-models/
   Rodar como serviço interno, sem exposição pública (não tem autenticação).
   Fonte: https://andrewaltimit.github.io/Documentation/docs/ai-ml/comfyui-guide.html
 - **FFmpeg** — montagem, legendas, normalização, QC via ffprobe.
+
+## Equipe completa: um modelo por etapa (catálogo no código)
+
+O catálogo vivo fica em `backend/app/models_catalog.py` e é exposto em
+`GET /api/models` (e na interface), com disponibilidade **real** por máquina:
+modelo sem workflow/comando configurado aparece como "aguardando setup".
+
+| Etapa | Modelo | Licença | Papel |
+|---|---|---|---|
+| Roteiro | Qwen3 | Apache-2.0 | Roteirista/planejador |
+| Keyframe | FLUX.1-schnell | Apache-2.0 | Quadro-chave com referência do personagem |
+| Vídeo | Wan 2.2 | Apache-2.0 | Motor principal |
+| Vídeo | LTX-2.x | Grátis < US$ 10 mi/ano | Rápido, áudio sincronizado |
+| Vídeo | CogVideoX-2B | Apache-2.0 (só 2B) | Rascunho barato |
+| Vídeo | SkyReels-V2 | Skywork Community | Planos longos contínuos |
+| Vídeo | HunyuanVideo 1.5 | Tencent (exclui UE/UK/Coreia) | Alternativa onde permitido |
+| Vídeo | Previz local | Código próprio | Storyboard sem GPU / fallback |
+| Voz | Kokoro-82M | Apache-2.0 | Narração pt-BR padrão |
+| Voz | Chatterbox | MIT (marca d'água na saída) | Clonagem de voz |
+| Voz | Qwen3-TTS | Apache-2.0 | Voz expressiva/clonagem |
+| Música | ACE-Step v1 3.5B | Apache-2.0 | Trilha original (MusicGen descartado: pesos CC-BY-NC) |
+| Legenda | Whisper large-v3-turbo | MIT | Legendas automáticas + QC |
+| Upscale | Real-ESRGAN | BSD-3-Clause | 720p → 1080p/4K |
+| Interpolação | RIFE | MIT | 24 → 48/60 fps |
+
+**Modo automático de vídeo:** a produção pode pedir `engine: "auto"` e o
+pipeline escolhe o primeiro motor disponível na cadeia
+Wan → LTX → CogVideoX → SkyReels → Hunyuan → Previz local, registrando a
+escolha no diário dos agentes. Assim, rascunho roda no modelo barato,
+render final no melhor, e nada trava por falta de GPU.

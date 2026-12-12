@@ -137,4 +137,22 @@ async function refreshDetail() {
   }
   if (['done', 'failed'].includes(p.status)) { clearInterval(pollTimer); loadProductions(); }
 }
-loadHealth(); showApp();
+async function loadModels() {
+  const data = await api('/api/models').catch(() => null);
+  if (!data) return;
+  const stages = {roteiro:'✍️ Roteiro', keyframe:'🖼️ Keyframe', video:'🎥 Vídeo',
+    voz:'🎙️ Voz', musica:'🎵 Música', legenda:'💬 Legenda', upscale:'🔍 Upscale',
+    interpolacao:'🎞️ Interpolação'};
+  $('modelList').innerHTML = '';
+  for (const m of data.models) {
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML = `<b></b><span class="badge ${m.available ? 'done' : ''}">${m.available ? 'ligado' : 'aguardando setup'}</span>
+      <span class="muted">${stages[m.stage] || m.stage} · ${m.license}</span>
+      <div class="muted small"></div>`;
+    div.querySelector('b').textContent = m.name;
+    div.querySelector('.small').textContent = `${m.role} — ${m.detail}`;
+    $('modelList').appendChild(div);
+  }
+}
+loadHealth(); loadModels(); showApp();

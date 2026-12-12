@@ -511,20 +511,38 @@ class LocalPreviewEngine:
         return {"clip_path": str(clip), "keyframe_path": str(keyframe), "has_voice": has_voice}
 
 class ComfyUIEngine:
-    name = "comfyui_wan"
-    label = "ComfyUI + Wan 2.2 (GPU)"
+    """Motor de difusão via ComfyUI, parametrizado por modelo.
+
+    Cada modelo (Wan, LTX, CogVideoX, SkyReels, Hunyuan) tem seu workflow
+    exportado; o backend substitui os mesmos placeholders em todos.
+    """
+    def __init__(self, name="comfyui_wan", label="ComfyUI + Wan 2.2 (GPU)",
+                 workflow_env="COMFYUI_WORKFLOW_WAN", model_id="wan22"):
+        self.name, self.label = name, label
+        self.workflow_env, self.model_id = workflow_env, model_id
+
+    @property
+    def workflow_path(self):
+        env_val = os.getenv(self.workflow_env, "")
+        if env_val:
+            return Path(env_val)
+        if self.model_id == "wan22" and config.COMFYUI_WORKFLOW:
+            return Path(config.COMFYUI_WORKFLOW)
+        return config.ROOT / "workflows" / f"{self.model_id}_api_workflow.json"
 
     def health(self):
         try:
             r = _http.get(f"{config.COMFYUI_URL}/system_stats", timeout=5)
-            ok = r.status_code == 200
+            wf = self.workflow_path
+            ok = r.status_code == 200 and wf.exists()
             return {"engine": self.name, "available": ok,
-                    "detail": f"ComfyUI em {config.COMFYUI_URL}: {'online' if ok else r.status_code}; "
-                              f"workflow: {config.COMFYUI_WORKFLOW}"}
+                    "detail": f"ComfyUI em {config.COMFYUI_URL}: "
+                              f"{'online' if r.status_code == 200 else r.status_code}; "
+                              f"workflow {wf.name}: {'ok' if wf.exists() else 'não exportado ainda'}"}
         except Exception as e:
             return {"engine": self.name, "available": False,
                     "detail": f"ComfyUI inacessível em {config.COMFYUI_URL} ({e}). "
-                              "Suba o worker GPU e configure COMFYUI_URL/COMFYUI_WORKFLOW."}
+                              f"Suba o worker GPU e exporte o workflow ({self.workflow_env})."}
 
     def _fill(self, node, scene, aspect):
         w, h = SIZES.get(aspect, SIZES["16:9"])
@@ -545,7 +563,7 @@ class ComfyUIEngine:
         return node
 
     def generate_clip(self, scene, characters, aspect, workdir: Path):
-        wf_path = Path(config.COMFYUI_WORKFLOW)
+        wf_path = self.workflow_path
         if not wf_path.exists():
             raise RuntimeError(f"Workflow ComfyUI não encontrado: {wf_path}. "
                                "Exporte o workflow Wan 2.2 em formato API (ver workflows/README.md).")
@@ -577,4 +595,14 @@ class ComfyUIEngine:
             time.sleep(5)
         raise RuntimeError("Timeout aguardando o ComfyUI gerar a cena")
 
-ENGINES = {e.name: e for e in (LocalPreviewEngine(), ComfyUIEngine())}
+ENGINES = {e.name: e for e in (
+    LocalPreviewEngine(),
+    ComfyUIEngine(),
+    ComfyUIEngine("comfyui_ltx", "ComfyUI + LTX-2.x (GPU)", "COMFYUI_WORKFLOW_LTX", "ltx"),
+    ComfyUIEngine("comfyui_cogvideox", "ComfyUI + CogVideoX-2B (GPU, rascunho)",
+                  "COMFYUI_WORKFLOW_COGVIDEOX", "cogvideox2b"),
+    ComfyUIEngine("comfyui_skyreels", "ComfyUI + SkyReels-V2 (GPU)",
+                  "COMFYUI_WORKFLOW_SKYREELS", "skyreels"),
+    ComfyUIEngine("comfyui_hunyuan", "ComfyUI + HunyuanVideo 1.5 (GPU)",
+                  "COMFYUI_WORKFLOW_HUNYUAN", "hunyuan15"),
+)}

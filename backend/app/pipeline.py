@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import agents, config, db
 from .engines import ENGINES
+from .models_catalog import VIDEO_FALLBACK_CHAIN
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="beyond")
 _running = set()
@@ -101,12 +102,23 @@ def run_production(pid):
     prod, scenes = plan(pid)
     characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
                       (prod["project_id"],))
-    engine = ENGINES.get(prod["engine"])
-    if not engine:
-        raise RuntimeError(f"Motor desconhecido: {prod['engine']}")
-    health = engine.health()
-    if not health["available"]:
-        raise RuntimeError(health["detail"])
+    if prod["engine"] == "auto":
+        engine = None
+        for name in VIDEO_FALLBACK_CHAIN:
+            candidate = ENGINES[name]
+            if candidate.health()["available"]:
+                engine = candidate
+                break
+        db.event(pid, "Produtor Visual",
+                 f"Modo automático: motor escolhido = {engine.label} "
+                 f"(cadeia: {' → '.join(VIDEO_FALLBACK_CHAIN)}).")
+    else:
+        engine = ENGINES.get(prod["engine"])
+        if not engine:
+            raise RuntimeError(f"Motor desconhecido: {prod['engine']}")
+        health = engine.health()
+        if not health["available"]:
+            raise RuntimeError(health["detail"])
     workdir = config.STORAGE_DIR / pid
     workdir.mkdir(parents=True, exist_ok=True)
     _set(pid, status="running", stage=f"Gerando clipes ({engine.label})", error=None)
