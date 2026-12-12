@@ -36,7 +36,315 @@ def _palette(seed_text):
                 ((12, 24, 20), (40, 100, 70), (240, 200, 120))]
     return palettes[h % len(palettes)]
 
+def _hex(color, default=(255, 170, 60)):
+    try:
+        c = color.lstrip("#")
+        return tuple(int(c[j:j+2], 16) for j in (0, 2, 4))
+    except Exception:
+        return default
+
+def _shade(rgb, f):
+    return tuple(max(0, min(255, int(v * f))) for v in rgb)
+
+def _skin(character):
+    text = (character.get("appearance") or "").lower()
+    if "marrom escura" in text or "negra" in text:
+        return (122, 74, 43)
+    if "morena" in text or "marrom" in text:
+        return (185, 122, 78)
+    return (242, 201, 164)
+
+def _is_flame(character):
+    text = ((character.get("name") or "") + " " + (character.get("appearance") or "")).lower()
+    return any(k in text for k in ("brasa", "espírito de fogo", "espirito de fogo", "chama viva"))
+
+def _draw_environment(d, w, h, scene, top, bottom, accent, rng):
+    loc = (scene.get("location") or "").lower()
+    horizon = h * 0.78
+    if "corredor" in loc:
+        # corredor em perspectiva com luz quente (madeira)
+        d.rectangle([0, 0, w, h], fill=(58, 34, 22, 255))
+        bx0, bx1, by0, by1 = w*0.30, w*0.72, h*0.16, h*0.72
+        d.polygon([(0, 0), (bx0, by0), (bx0, by1), (0, h)], fill=(84, 50, 30, 255))
+        d.polygon([(w, 0), (bx1, by0), (bx1, by1), (w, h)], fill=(74, 42, 26, 255))
+        d.polygon([(0, 0), (w, 0), (bx1, by0), (bx0, by0)], fill=(46, 26, 16, 255))
+        d.polygon([(0, h), (bx0, by1), (bx1, by1), (w, h)], fill=(66, 38, 22, 255))
+        d.rectangle([bx0, by0, bx1, by1], fill=(104, 64, 38, 255))
+        d.rectangle([w*0.44, h*0.30, w*0.58, by1], fill=(52, 30, 18, 255))  # porta ao fundo
+        d.ellipse([w*0.545, h*0.52, w*0.565, h*0.54], fill=accent + (255,))
+        for t in (0.18, 0.45, 0.72):  # portas laterais + arandelas
+            lx = w * 0.30 * t
+            d.polygon([(lx, h*(0.16+0.5*t)), (lx+w*0.07, h*(0.20+0.44*t)),
+                       (lx+w*0.07, h*(0.72-0.1*t)), (lx, h*(0.78-0.06*t))],
+                      fill=(62, 36, 20, 255))
+            gx, gy = w*(0.10+0.16*t), h*(0.24+0.10*t)
+            d.ellipse([gx-46, gy-46, gx+46, gy+46], fill=accent + (46,))
+            d.ellipse([gx-9, gy-13, gx+9, gy+13], fill=(255, 214, 140, 255))
+            gx2 = w - gx
+            d.ellipse([gx2-46, gy-46, gx2+46, gy+46], fill=accent + (40,))
+            d.ellipse([gx2-9, gy-13, gx2+9, gy+13], fill=(255, 214, 140, 255))
+        for i in range(7):  # tábuas do piso em perspectiva
+            y = by1 + (h - by1) * (i / 7) ** 1.6
+            d.line([(0, y), (w, y)], fill=(40, 22, 12, 160), width=3)
+        return horizon
+    if "floresta" in loc:
+        for layer, (col, base, th) in enumerate(
+                [((18, 44, 40), 0.66, 0.42), ((10, 32, 30), 0.78, 0.55), ((5, 20, 20), 0.92, 0.7)]):
+            x = -40
+            while x < w + 40:
+                tw = rng.uniform(w*0.05, w*0.10)
+                top_y = h * (base - th) + rng.uniform(-20, 30)
+                d.rectangle([x+tw*0.42, top_y+h*0.18, x+tw*0.58, h*base], fill=col + (255,))
+                for _ in range(5):
+                    cx, cy = x + tw/2 + rng.uniform(-tw*0.5, tw*0.5), top_y + rng.uniform(0, h*0.16)
+                    r = tw * rng.uniform(0.55, 0.95)
+                    d.ellipse([cx-r, cy-r*0.8, cx+r, cy+r*0.8], fill=col + (255,))
+                x += tw * rng.uniform(0.75, 1.15)
+            d.rectangle([0, h*base, w, h], fill=col + (255,))
+        for i in range(4):  # névoa
+            y = h * (0.55 + 0.11 * i)
+            d.rectangle([0, y, w, y + h*0.045], fill=(220, 235, 230, 34))
+        return horizon
+    if "ponte" in loc or "rio" in loc:
+        d.rectangle([0, horizon, w, h], fill=(10, 26, 48, 255))
+        for _ in range(70):  # reflexos na água
+            x, y = rng.uniform(0, w), rng.uniform(horizon+8, h-10)
+            ln = rng.uniform(14, 60)
+            d.line([(x, y), (x+ln, y)], fill=accent + (rng.randint(50, 170),), width=3)
+        deck = h * 0.66
+        d.rectangle([0, deck, w, deck+14], fill=(8, 10, 20, 255))
+        for px in (w*0.22, w*0.78):
+            d.rectangle([px-8, h*0.30, px+8, deck], fill=(8, 10, 20, 255))
+            for t in [i/12 for i in range(13)]:
+                x = w * t
+                y = deck - (deck - h*0.30) * math.exp(-((x-px)/(w*0.30))**2)
+                d.line([(px, h*0.30), (x, deck)], fill=(200, 210, 235, 110), width=2)
+        for x in range(0, int(w), 46):
+            d.ellipse([x, deck-8, x+7, deck-1], fill=accent + (255,))
+        return horizon
+    if "esta" in loc:  # estação
+        d.rectangle([0, h*0.30, w, horizon], fill=(16, 20, 38, 255))
+        train_y = h * 0.44
+        d.rounded_rectangle([-30, train_y, w*0.86, h*0.70], radius=26, fill=(34, 44, 78, 255))
+        d.rectangle([-30, train_y+h*0.16, w*0.86, train_y+h*0.19], fill=accent + (255,))
+        for i in range(6):
+            x = w * (0.04 + 0.13 * i)
+            d.rounded_rectangle([x, train_y+h*0.045, x+w*0.095, train_y+h*0.14],
+                                radius=10, fill=(255, 224, 160, 235))
+        d.rectangle([0, horizon, w, h], fill=(8, 10, 20, 255))
+        d.rectangle([0, horizon, w, horizon+8], fill=accent + (200,))
+        for px in (w*0.12, w*0.88):
+            d.rectangle([px-10, h*0.14, px+10, horizon], fill=(10, 12, 26, 255))
+        d.rounded_rectangle([w*0.34, h*0.18, w*0.66, h*0.25], radius=10, fill=(8, 10, 22, 240))
+        return horizon
+    if any(k in loc for k in ("café", "cafe", "mercado", "praça", "praca")):
+        for i in range(3):  # barracas / toldos listrados
+            x0 = w * (0.02 + 0.33 * i)
+            awn_y = h * (0.52 + 0.03 * (i % 2))
+            for s in range(6):
+                col = accent if s % 2 == 0 else (240, 235, 220)
+                d.polygon([(x0 + s*w*0.05, awn_y), (x0 + (s+1)*w*0.05, awn_y),
+                           (x0 + (s+1)*w*0.055, awn_y + h*0.055),
+                           (x0 + s*w*0.055, awn_y + h*0.055)], fill=col + (255,))
+            d.rectangle([x0+w*0.02, awn_y+h*0.055, x0+w*0.28, horizon], fill=(14, 14, 28, 255))
+            for _ in range(14):
+                x, y = rng.uniform(x0+w*0.04, x0+w*0.26), rng.uniform(awn_y+h*0.09, horizon-14)
+                d.ellipse([x, y, x+12, y+12], fill=(rng.randint(150,255), rng.randint(90,200),
+                                                    rng.randint(40,120), 255))
+        # cordão de luzes
+        pts = [(w*t, h*0.30 + math.sin(t*math.pi)*h*0.07) for t in [i/40 for i in range(41)]]
+        d.line(pts, fill=(20, 20, 30, 255), width=3)
+        for x, y in pts[::3]:
+            d.ellipse([x-16, y-2, x+16, y+30], fill=accent + (52,))
+            d.ellipse([x-5, y+4, x+5, y+16], fill=(255, 220, 150, 255))
+        d.rectangle([0, horizon, w, h], fill=(7, 8, 18, 255))
+        return horizon
+    if "quarto" in loc:
+        d.rectangle([0, 0, w, horizon], fill=(30, 26, 48, 255))
+        d.rounded_rectangle([w*0.58, h*0.14, w*0.90, h*0.46], radius=12, fill=(14, 22, 52, 255),
+                            outline=(70, 60, 90, 255), width=8)
+        d.ellipse([w*0.76, h*0.19, w*0.84, h*0.27], fill=(245, 240, 215, 255))
+        d.line([(w*0.74, h*0.14), (w*0.74, h*0.46)], fill=(70, 60, 90, 255), width=6)
+        d.rounded_rectangle([w*0.06, h*0.60, w*0.62, horizon], radius=18, fill=(52, 36, 66, 255))
+        d.rounded_rectangle([w*0.09, h*0.565, w*0.30, h*0.64], radius=16, fill=(232, 226, 240, 255))
+        gx, gy = w*0.16, h*0.44
+        d.ellipse([gx-70, gy-70, gx+70, gy+70], fill=accent + (48,))
+        d.polygon([(gx-26, gy+18), (gx+26, gy+18), (gx+14, gy-22), (gx-14, gy-22)],
+                  fill=(255, 214, 140, 255))
+        d.rectangle([0, horizon, w, h], fill=(16, 12, 28, 255))
+        return horizon
+    # cidade / rua / telhado (padrão): skyline em duas camadas
+    for col, base, maxh, alpha in [(_shade(bottom, 0.75), 0.74, 0.40, 255),
+                                   ((6, 8, 20), 0.84, 0.34, 255)]:
+        x = -20
+        while x < w + 20:
+            bw, bh = rng.uniform(w*0.07, w*0.16), rng.uniform(h*0.10, h*maxh)
+            d.rectangle([x, h*base-bh, x+bw, h*base], fill=col + (alpha,))
+            for _ in range(int(bw*bh/6500)):
+                wx, wy = rng.uniform(x+6, x+bw-12), rng.uniform(h*base-bh+8, h*base-16)
+                d.rectangle([wx, wy, wx+6, wy+9], fill=accent + (rng.randint(80, 230),))
+            x += bw + rng.uniform(4, 18)
+        d.rectangle([0, h*base, w, h], fill=col + (alpha,))
+    for px in (w*0.10, w*0.90):  # postes de luz
+        d.line([(px, horizon), (px, h*0.52)], fill=(8, 8, 16, 255), width=7)
+        d.ellipse([px-52, h*0.52-52, px+52, h*0.52+52], fill=accent + (44,))
+        d.ellipse([px-10, h*0.52-10, px+10, h*0.52+10], fill=(255, 222, 150, 255))
+    return horizon
+
+def _draw_human(d, cx, ground, scale, character, scene_idx):
+    """Busto estilizado a partir da ficha: pele, cabelo, figurino, expressão."""
+    skin = _skin(character)
+    cloth = _hex(character.get("color") or "#7a1f2b")
+    text = ((character.get("appearance") or "") + " " + (character.get("wardrobe") or "")).lower()
+    head_r = scale * 0.165
+    head_cy = ground - scale * 0.86
+    # sombra e tronco (moletom/jaqueta)
+    d.ellipse([cx-scale*0.42, ground-14, cx+scale*0.42, ground+16], fill=(0, 0, 0, 110))
+    d.polygon([(cx-scale*0.37, ground), (cx-scale*0.32, head_cy+head_r*1.15),
+               (cx-scale*0.13, head_cy+head_r*0.82), (cx+scale*0.13, head_cy+head_r*0.82),
+               (cx+scale*0.32, head_cy+head_r*1.15), (cx+scale*0.37, ground)],
+              fill=cloth + (255,))
+    d.polygon([(cx-scale*0.37, ground), (cx-scale*0.32, head_cy+head_r*1.15),
+               (cx-scale*0.24, head_cy+head_r*1.05), (cx-scale*0.24, ground)],
+              fill=_shade(cloth, 0.72) + (255,))  # sombra lateral
+    d.polygon([(cx-scale*0.13, head_cy+head_r*0.86), (cx+scale*0.13, head_cy+head_r*0.86),
+               (cx, head_cy+head_r*1.55)], fill=(18, 16, 22, 255))  # camiseta
+    d.line([(cx, head_cy+head_r*1.5), (cx, ground)], fill=_shade(cloth, 0.55) + (255,), width=5)
+    for sx in (-1, 1):  # costuras das mangas + bolsos
+        d.line([(cx+sx*scale*0.30, head_cy+head_r*1.35), (cx+sx*scale*0.34, ground-scale*0.10)],
+               fill=_shade(cloth, 0.68) + (255,), width=5)
+        d.rounded_rectangle([cx+sx*scale*0.27-scale*0.055, ground-scale*0.20,
+                             cx+sx*scale*0.27+scale*0.055, ground-scale*0.10],
+                            radius=8, outline=_shade(cloth, 0.62) + (255,), width=4)
+    d.arc([cx-scale*0.20, head_cy+head_r*0.45, cx+scale*0.20, head_cy+head_r*1.65],
+          start=20, end=160, fill=_shade(cloth, 0.78) + (255,), width=16)  # capuz
+    if "colar" in text:  # colar com pingente
+        d.arc([cx-scale*0.15, head_cy+head_r*0.55, cx+scale*0.15, head_cy+head_r*1.75],
+              start=15, end=165, fill=(210, 210, 220, 255), width=4)
+        px, py = cx, head_cy + head_r*1.62
+        d.ellipse([px-13, py-13, px+13, py+13], fill=(238, 234, 224, 255))
+        d.ellipse([px-5, py-4, px-1, py+2], fill=(30, 26, 24, 255))
+        d.ellipse([px+2, py-4, px+6, py+2], fill=(30, 26, 24, 255))
+        d.arc([px-22, py-16, px-4, py+4], start=90, end=300, fill=(238, 234, 224, 255), width=5)
+        d.arc([px+4, py-16, px+22, py+4], start=240, end=90, fill=(238, 234, 224, 255), width=5)
+    # pescoço e cabeça
+    d.rectangle([cx-head_r*0.32, head_cy+head_r*0.55, cx+head_r*0.32, head_cy+head_r*1.05],
+                fill=_shade(skin, 0.88) + (255,))
+    d.ellipse([cx-head_r, head_cy-head_r*1.08, cx+head_r, head_cy+head_r*1.08], fill=skin + (255,))
+    for sx in (-1, 1):  # orelhas + argola/brinco
+        ex = cx + sx * head_r * 0.98
+        d.ellipse([ex-11, head_cy-8, ex+11, head_cy+20], fill=skin + (255,))
+        if "argola" in text or "brinco" in text:
+            d.ellipse([ex-8, head_cy+16, ex+8, head_cy+34], outline=(230, 230, 240, 255), width=4)
+    # cabelo
+    hair = (46, 30, 22) if "castanho" in text or "escuro" in text else (30, 24, 20)
+    if "trança" in text or "tranca" in text:
+        d.pieslice([cx-head_r*1.04, head_cy-head_r*1.22, cx+head_r*1.04, head_cy+head_r*0.55],
+                   start=180, end=360, fill=hair + (255,))
+        for sx in (-1, 1):
+            for i in range(6):
+                bx = cx + sx * head_r * (0.92 - 0.03 * i)
+                by = head_cy + i * head_r * 0.27
+                d.ellipse([bx-13, by-11, bx+13, by+15], fill=_shade(hair, 0.85 + 0.08*(i % 2)) + (255,))
+    else:  # ondulado bagunçado: cachos sobrepostos
+        d.pieslice([cx-head_r, head_cy-head_r*1.14, cx+head_r, head_cy-head_r*0.05],
+                   start=180, end=360, fill=hair + (255,))
+        rng_h = random.Random(character.get("name", "x"))
+        for i in range(13):
+            t = i / 12
+            hx = cx - head_r*0.80 + t * head_r*1.60
+            hy = head_cy - head_r*0.78 - math.sin(t*math.pi) * head_r*0.34 + rng_h.uniform(-8, 8)
+            r = head_r * rng_h.uniform(0.30, 0.44)
+            d.ellipse([hx-r, hy-r*0.82, hx+r, hy+r*0.82], fill=_shade(hair, rng_h.uniform(0.8, 1.2)) + (255,))
+    if "barba" in text:  # barba rala
+        d.pieslice([cx-head_r*0.82, head_cy-head_r*0.15, cx+head_r*0.82, head_cy+head_r*1.12],
+                   start=25, end=155, fill=(70, 48, 36, 88))
+    # rosto: expressão varia com a cena (preocupado / determinado / leve)
+    mood = scene_idx % 3
+    eye_y = head_cy + head_r * 0.02
+    for sx in (-1, 1):
+        ex = cx + sx * head_r * 0.38
+        d.ellipse([ex-13, eye_y-9, ex+13, eye_y+10], fill=(255, 255, 255, 255))
+        d.ellipse([ex-6, eye_y-7, ex+6, eye_y+8], fill=(34, 24, 18, 255))
+        brow_dy = -8 if mood == 0 else 2
+        d.line([(ex-17, eye_y-head_r*0.30 + (brow_dy if sx < 0 else -brow_dy if mood == 0 else brow_dy)),
+                (ex+17, eye_y-head_r*0.34 + (-brow_dy if mood == 0 and sx < 0 else brow_dy))],
+               fill=hair + (255,), width=7)
+    d.line([(cx, eye_y+head_r*0.10), (cx-head_r*0.07, eye_y+head_r*0.34)],
+           fill=_shade(skin, 0.78) + (255,), width=5)
+    mouth_y = head_cy + head_r * 0.58
+    if mood == 2:
+        d.arc([cx-head_r*0.30, mouth_y-head_r*0.22, cx+head_r*0.30, mouth_y+head_r*0.20],
+              start=15, end=165, fill=(120, 62, 48, 255), width=6)
+    elif mood == 0:
+        d.line([(cx-head_r*0.20, mouth_y), (cx+head_r*0.20, mouth_y-4)],
+               fill=(120, 62, 48, 255), width=6)
+    else:
+        d.line([(cx-head_r*0.22, mouth_y), (cx+head_r*0.22, mouth_y)],
+               fill=(120, 62, 48, 255), width=6)
+    return head_cy - head_r
+
+def _draw_flame(d, cx, cy, scale, scene_idx):
+    """Espírito de fogo (Brasa): chamas em camadas, chifres, cauda, brilho."""
+    mood = scene_idx % 3
+    size = scale * (0.92 if mood == 0 else 1.08 if mood == 1 else 1.0)
+    d.ellipse([cx-size*1.05, cy-size*1.15, cx+size*1.05, cy+size*0.95], fill=(255, 130, 40, 38))
+    d.ellipse([cx-size*0.8, cy-size*0.9, cx+size*0.8, cy+size*0.75], fill=(255, 170, 60, 60))
+    def flame(r, col, dy=0):
+        pts = []
+        for i in range(41):
+            ang = 2 * math.pi * i / 40
+            sa, ca = math.sin(ang), math.cos(ang)
+            taper = 1 + sa * 0.42 if sa < 0 else 1  # ponta no topo
+            wob = 1 + 0.07 * math.sin(ang * 5 + scene_idx)
+            x = cx + ca * r * 0.74 * taper * wob
+            y = cy + dy + sa * r * (1.18 if sa < 0 else 0.80)
+            pts.append((x, y))
+        d.polygon(pts, fill=col)
+    flame(size, (232, 84, 28, 255))
+    flame(size*0.76, (255, 140, 36, 255), size*0.10)
+    flame(size*0.50, (255, 196, 64, 255), size*0.20)
+    flame(size*0.27, (255, 232, 150, 255), size*0.30)
+    # cauda de fogo
+    tail = [(cx+size*0.45+size*0.16*math.sin(i/3), cy+size*0.55+i*size*0.14) for i in range(6)]
+    d.line(tail, fill=(255, 140, 36, 255), width=max(6, int(size*0.16)))
+    # chifres de carneiro
+    for sx in (-1, 1):
+        hx, hy = cx + sx*size*0.52, cy - size*0.62
+        d.arc([hx-size*0.34, hy-size*0.34, hx+size*0.34, hy+size*0.34],
+              start=300 if sx < 0 else 160, end=140 if sx < 0 else 20,
+              fill=(240, 232, 214, 255), width=max(6, int(size*0.13)))
+    # bracinhos (cruzados quando preocupado)
+    if mood == 0:
+        d.line([(cx-size*0.42, cy+size*0.28), (cx+size*0.40, cy+size*0.46)],
+               fill=(232, 100, 30, 255), width=max(6, int(size*0.15)))
+        d.line([(cx+size*0.42, cy+size*0.28), (cx-size*0.40, cy+size*0.46)],
+               fill=(255, 140, 36, 255), width=max(6, int(size*0.15)))
+    else:
+        for sx in (-1, 1):
+            d.line([(cx+sx*size*0.55, cy+size*0.25), (cx+sx*size*0.88, cy+size*0.05)],
+                   fill=(255, 140, 36, 255), width=max(6, int(size*0.15)))
+    # olhos grandes expressivos + boca
+    eye_y = cy - size*0.08
+    for sx in (-1, 1):
+        ex = cx + sx * size * 0.30
+        d.ellipse([ex-size*0.17, eye_y-size*0.21, ex+size*0.17, eye_y+size*0.21],
+                  fill=(255, 255, 255, 255))
+        look = size*0.05 if mood == 0 else 0
+        d.ellipse([ex-size*0.08+look, eye_y-size*0.10, ex+size*0.08+look, eye_y+size*0.12],
+                  fill=(40, 22, 14, 255))
+        d.ellipse([ex-size*0.03+look, eye_y-size*0.08, ex+size*0.03+look, eye_y-size*0.02],
+                  fill=(255, 255, 255, 255))
+    if mood == 2:
+        d.arc([cx-size*0.22, cy+size*0.16, cx+size*0.22, cy+size*0.48],
+              start=15, end=165, fill=(140, 52, 20, 255), width=6)
+    else:
+        d.line([(cx-size*0.16, cy+size*0.34), (cx+size*0.16, cy+size*0.30)],
+               fill=(140, 52, 20, 255), width=6)
+    return cy - size
+
 def make_keyframe(scene, characters, aspect, out_path: Path):
+    from PIL import ImageFilter
     w, h = SIZES.get(aspect, SIZES["16:9"])
     top, bottom, accent = _palette(scene["location"] + scene.get("sequence_name", ""))
     img = Image.new("RGB", (w, h))
@@ -45,62 +353,93 @@ def make_keyframe(scene, characters, aspect, out_path: Path):
         t = y / h
         d.line([(0, y), (w, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
     rng = random.Random(scene["seed"])
-    # estrelas / partículas
-    for _ in range(90):
-        x, y, r = rng.uniform(0, w), rng.uniform(0, h * 0.6), rng.uniform(1, 3)
-        d.ellipse([x, y, x + r, y + r], fill=(255, 255, 255, rng.randint(60, 200)))
-    # astro
-    cx, cy, cr = w * rng.uniform(0.65, 0.85), h * 0.22, min(w, h) * 0.09
-    d.ellipse([cx - cr * 2.2, cy - cr * 2.2, cx + cr * 2.2, cy + cr * 2.2], fill=accent + (40,))
-    d.ellipse([cx - cr, cy - cr, cx + cr, cy + cr], fill=accent + (235,))
-    # skyline / relevo em silhueta (determinístico por cena)
-    base = h * 0.78
-    x = 0
-    while x < w:
-        bw, bh = rng.uniform(w * 0.05, w * 0.13), rng.uniform(h * 0.08, h * 0.34)
-        d.rectangle([x, base - bh, x + bw, h], fill=(5, 8, 18, 235))
-        for _ in range(int(bw * bh / 9000)):
-            wx, wy = rng.uniform(x + 4, x + bw - 8), rng.uniform(base - bh + 6, base - 10)
-            d.rectangle([wx, wy, wx + 4, wy + 6], fill=accent + (rng.randint(90, 220),))
-        x += bw + rng.uniform(2, 14)
-    d.rectangle([0, base, w, h], fill=(4, 6, 14, 255))
-    # personagens: avatar consistente (cor fixa da ficha) — âncora de identidade no previz
-    chars = characters or [{"name": "Protagonista", "color": "#ffaa3c"}]
-    for i, c in enumerate(chars[:3]):
-        color = c.get("color") or "#ffaa3c"
-        rgb = tuple(int(color.lstrip("#")[j:j+2], 16) for j in (0, 2, 4))
-        px = w * (0.30 + 0.20 * i)
-        py = h * 0.62
-        r = min(w, h) * 0.085
-        d.ellipse([px - r * 1.7, py - r * 1.7, px + r * 1.7, py + r * 1.7], fill=rgb + (45,))
-        d.ellipse([px - r, py - r, px + r, py + r], fill=rgb + (255,))
-        initials = "".join(p[0] for p in c["name"].split()[:2]).upper()
-        f = _font(int(r * 0.9))
-        tw = d.textlength(initials, font=f)
-        d.text((px - tw / 2, py - r * 0.45), initials, font=f, fill=(20, 16, 10, 255))
-        nf = _font(max(16, int(min(w, h) * 0.028)))
+    for _ in range(110):  # estrelas / partículas
+        x, y, r = rng.uniform(0, w), rng.uniform(0, h * 0.55), rng.uniform(1, 3)
+        d.ellipse([x, y, x + r, y + r], fill=(255, 255, 255, rng.randint(50, 190)))
+    cx, cy, cr = w * rng.uniform(0.68, 0.84), h * 0.20, min(w, h) * 0.075
+    d.ellipse([cx-cr*2.6, cy-cr*2.6, cx+cr*2.6, cy+cr*2.6], fill=accent + (36,))
+    d.ellipse([cx-cr, cy-cr, cx+cr, cy+cr], fill=accent + (235,))
+    horizon = _draw_environment(d, w, h, scene, top, bottom, accent, rng)
+
+    chars = characters or [{"name": "Protagonista", "color": "#7a1f2b"}]
+    humans = [c for c in chars if not _is_flame(c)][:3]
+    flames = [c for c in chars if _is_flame(c)][:2]
+    ground = h * 0.815
+    scale = min(w, h) * (0.62 if len(humans) <= 1 else 0.52)
+    if aspect == "9:16":
+        scale = h * (0.56 if len(humans) <= 1 else 0.50)
+    positions = {1: [0.50], 2: [0.34, 0.68], 3: [0.24, 0.52, 0.79]}.get(len(humans), [0.5])
+    hero_top = None
+    for i, c in enumerate(humans):
+        px = w * positions[i]
+        top_y = _draw_human(d, px, ground, scale, c, scene["idx"] + i)
+        if i == 0:
+            hero_top = (px, top_y)
+        # placa com o nome
+        nf = _font(max(16, int(min(w, h) * 0.030)))
         tw = d.textlength(c["name"], font=nf)
-        d.text((px - tw / 2, py + r + 10), c["name"], font=nf, fill=(255, 255, 255, 240))
-    # título da cena
-    tf = _font(max(20, int(min(w, h) * 0.04)))
-    d.text((int(w*0.11), int(h*0.06)), f"{scene['idx']+1:02d} · {scene['title']}", font=tf, fill=(255, 255, 255, 245))
-    lf = _font(max(15, int(min(w, h) * 0.026)))
-    d.text((int(w*0.11), int(h*0.06) + tf.size + 8), scene["location"], font=lf, fill=accent + (255,))
-    # legenda (narração)
+        d.rounded_rectangle([px-tw/2-14, ground+8, px+tw/2+14, ground+8+nf.size+14],
+                            radius=12, fill=(0, 0, 0, 150))
+        d.text((px-tw/2, ground+15), c["name"], font=nf, fill=(255, 255, 255, 245))
+    for i, c in enumerate(flames):
+        if hero_top:  # flutua sobre o ombro esquerdo do herói
+            fx, fy = max(w*0.15, hero_top[0] - scale*0.40), hero_top[1] + scale*0.20
+        else:
+            fx, fy = w * (0.35 + 0.3*i), h * 0.45
+        _draw_flame(d, fx, fy, scale*0.155, scene["idx"])
+        nf = _font(max(15, int(min(w, h) * 0.027)))
+        tw = d.textlength(c["name"], font=nf)
+        d.rounded_rectangle([fx-tw/2-12, fy+scale*0.20, fx+tw/2+12, fy+scale*0.20+nf.size+12],
+                            radius=11, fill=(0, 0, 0, 150))
+        d.text((fx-tw/2, fy+scale*0.20+6), c["name"], font=nf, fill=(255, 214, 150, 255))
+
+    # vinheta cinematográfica + grão
+    vig = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    vd = ImageDraw.Draw(vig)
+    vd.ellipse([-w*0.35, -h*0.30, w*1.35, h*1.30], fill=(0, 0, 0, 0))
+    vig = vig.filter(ImageFilter.GaussianBlur(60))
+    # escurece as bordas invertendo: desenha moldura suave
+    frame = Image.new("RGBA", (w, h), (0, 0, 0, 120))
+    fd = ImageDraw.Draw(frame)
+    fd.ellipse([-w*0.22, -h*0.18, w*1.22, h*1.18], fill=(0, 0, 0, 0))
+    frame = frame.filter(ImageFilter.GaussianBlur(70))
+    img = Image.alpha_composite(img.convert("RGBA"), frame)
+    d = ImageDraw.Draw(img, "RGBA")
+    for _ in range(900):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        d.point((x, y), fill=(255, 255, 255, rng.randint(8, 34)))
+
+    # título da cena com barra de destaque (área segura p/ o zoom)
+    tx, ty = int(w*0.11), int(h*0.055)
+    tf = _font(max(20, int(min(w, h) * 0.040)))
+    title = f"{scene['idx']+1:02d} · {scene['title']}"
+    d.rounded_rectangle([tx-16, ty-12, tx+d.textlength(title, font=tf)+18, ty+tf.size+16],
+                        radius=14, fill=(0, 0, 0, 140))
+    d.rectangle([tx-16, ty-12, tx-8, ty+tf.size+16], fill=accent + (255,))
+    d.text((tx, ty), title, font=tf, fill=(255, 255, 255, 248))
+    lf = _font(max(15, int(min(w, h) * 0.027)))
+    loc = scene["location"]
+    ly = ty + tf.size + 26
+    d.rounded_rectangle([tx-16, ly-7, tx+d.textlength(loc, font=lf)+16, ly+lf.size+9],
+                        radius=11, fill=(0, 0, 0, 120))
+    d.text((tx, ly), loc, font=lf, fill=accent + (255,))
+
+    # legenda (narração/diálogo)
     text = (scene.get("dialogue") or scene.get("narration") or "").strip()
     if text:
         sf = _font(max(18, int(min(w, h) * 0.034)))
         lines = textwrap.wrap(text, width=max(20, int(w * 0.78 / (sf.size * 0.52))))[:3]
-        band_h = len(lines) * int(sf.size * 1.35) + 28
-        band_top = int(h * 0.93) - band_h  # área segura inferior p/ o zoom
-        d.rectangle([0, band_top, w, band_top + band_h], fill=(0, 0, 0, 175))
-        y = band_top + 14
+        band_h = len(lines) * int(sf.size * 1.35) + 30
+        band_top = int(h * 0.94) - band_h
+        d.rounded_rectangle([int(w*0.07), band_top, int(w*0.93), band_top+band_h],
+                            radius=18, fill=(0, 0, 0, 178))
+        y = band_top + 15
         for line in lines:
             tw = d.textlength(line, font=sf)
             d.text(((w - tw) / 2, y), line, font=sf, fill=(255, 255, 255, 255))
             y += int(sf.size * 1.35)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out_path, quality=90)
+    img.convert("RGB").save(out_path, quality=92)
     return out_path
 
 MOOD_CHORDS = {"contemplativo": (220.0, 261.63, 329.63),
@@ -162,9 +501,9 @@ class LocalPreviewEngine:
         audio, has_voice = make_audio(scene, duration, workdir / f"scene_{scene['idx']:03d}.wav")
         clip = workdir / f"scene_{scene['idx']:03d}.mp4"
         frames = max(24, int(duration * 24))
-        zoom = "min(zoom+0.0012,1.18)" if scene["idx"] % 2 == 0 else "max(1.18-0.0012*on,1.0)"
+        zoom = "min(zoom+0.0009,1.13)" if scene["idx"] % 2 == 0 else "max(1.13-0.0009*on,1.0)"
         vf = (f"scale={w*2}:{h*2},zoompan=z='{zoom}':d={frames}:"
-              f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24,"
+              f"x='iw/2-(iw/zoom/2)+(on/{frames}-0.5)*iw*0.035':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24,"
               f"fade=t=in:st=0:d=0.4,fade=t=out:st={max(0, duration-0.4)}:d=0.4,format=yuv420p")
         _run([config.FFMPEG, "-y", "-loop", "1", "-i", str(keyframe), "-i", str(audio),
               "-vf", vf, "-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",

@@ -19,8 +19,11 @@ memória de personagens, geração cena a cena, montagem automática e exportaç
   30 min viram ~300 cenas. Nunca se gera o vídeo inteiro de uma vez.
 - Fila de geração com progresso, retomada após reinício (cenas prontas não regeneram),
   regeneração de cena individual e histórico de produções.
-- **Motor local (sem GPU):** previz animado real — keyframe por cena, movimento de câmera,
-  cama musical gerada, legendas queimadas + arquivo `.srt`, montagem FFmpeg e QC com ffprobe.
+- **Motor local (sem GPU):** previz animado real (v2) — personagens desenhados a partir da
+  ficha (pele, cabelo/tranças, figurino, colar, espírito de fogo com chifres), cenários por
+  locação (corredor em perspectiva, praça com cordão de luzes, ponte, estação, floresta,
+  quarto, cidade), expressões que variam por cena, vinheta + grão de filme, câmera com
+  pan/zoom suaves, cama musical gerada, legendas + `.srt`, montagem FFmpeg e QC com ffprobe.
   É o animatic/storyboard da plataforma, **não** live action por difusão.
 - **Motor ComfyUI + Wan 2.2 (GPU):** integração real via API do ComfyUI (envia workflow,
   acompanha a fila, baixa o clipe). Requer worker com GPU e workflow exportado — ver
