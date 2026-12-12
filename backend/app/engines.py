@@ -92,8 +92,9 @@ def make_keyframe(scene, characters, aspect, out_path: Path):
         sf = _font(max(18, int(min(w, h) * 0.034)))
         lines = textwrap.wrap(text, width=max(20, int(w * 0.78 / (sf.size * 0.52))))[:3]
         band_h = len(lines) * int(sf.size * 1.35) + 28
-        d.rectangle([0, h - band_h, w, h], fill=(0, 0, 0, 175))
-        y = h - band_h + 14
+        band_top = int(h * 0.93) - band_h  # área segura inferior p/ o zoom
+        d.rectangle([0, band_top, w, band_top + band_h], fill=(0, 0, 0, 175))
+        y = band_top + 14
         for line in lines:
             tw = d.textlength(line, font=sf)
             d.text(((w - tw) / 2, y), line, font=sf, fill=(255, 255, 255, 255))
