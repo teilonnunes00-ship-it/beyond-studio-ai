@@ -193,6 +193,19 @@ def _pod_health(http, pod_id):
         return False
 
 
+def _comfy_health(http, pod_id):
+    """ComfyUI de pé = CUDA utilizável de verdade neste host.
+    (13 dez 2026: host da reserva 5000 Ada subiu backend mas CUDA
+    estava quebrado — /dev/nvidia3 sem nvidia0, alloc falhando.)"""
+    try:
+        r = _client(http).get(
+            f"https://{pod_id}-8188.proxy.runpod.net/system_stats",
+            timeout=6)
+        return r.status_code == 200 and "devices" in r.text
+    except Exception:
+        return False
+
+
 def package_token():
     tok = os.getenv("BEYOND_PACKAGE_TOKEN", "").strip()
     if not tok and ENV_FILE.exists():
@@ -568,6 +581,13 @@ def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
                    f"({attempt + 2}/{PRIMARY_ATTEMPTS})…", 15)
     last_detail = ""
     for entry in GPU_CHAIN[1:]:
+        known0 = _known_pods(http, key) if http is None else {}
+        cand0 = known0.get(entry["key"])
+        broken = _load_state().get("broken_pods") or {}
+        if cand0 and time.time() - broken.get(cand0["id"], 0) < 86400:
+            LOG.warning("pulando %s: Pod %s com CUDA quebrado "
+                        "nas últimas 24h", entry["label"], cand0["id"])
+            continue
         _set_stage("starting",
                    f"RTX 4090 sem GPU livre, tentando reserva mais "
                    f"avançada: {entry['label']} "
@@ -588,10 +608,28 @@ def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
             last_detail = str(e)[:200]
             continue
         if ok:
-            return _activate(
+            result = _activate(
                 http, entry, pod_id, price,
                 f"RTX 4090 sem GPU livre; usando reserva mais avançada "
                 f"{entry['label']} (US$ {price:.2f}/h). " + detail)
+            if http is not None:
+                return result
+            if _wait_ready(pod_id):
+                return result
+            LOG.error("reserva %s não ficou pronta; desligando e "
+                      "tentando a próxima", entry["label"])
+            state = _load_state()
+            broken = state.get("broken_pods") or {}
+            broken[pod_id] = time.time()
+            state["broken_pods"] = broken
+            _save_state(state)
+            try:
+                _action(None, key, pod_id, "stop")
+            except Exception:
+                pass
+            last_detail = (f"{entry['label']} ligou mas não ficou "
+                           "pronta (ComfyUI/CUDA); desligada.")
+            continue
         last_detail = detail
         LOG.warning("reserva %s não ligou: %s", entry["label"], detail)
     _set_stage("error",
@@ -602,6 +640,20 @@ def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
     return {"ok": False, "state": "error", "stage": "error",
             "stage_label": STAGES["error"][0], "progress_pct": None,
             "detail": "Nenhuma GPU liberou agora. " + last_detail}
+
+
+def _wait_ready(pod_id, timeout_s=1500):
+    """Espera a etapa virar ready (backend+ComfyUI) ou error."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        stage = _load_state().get("stage")
+        if stage == "ready":
+            return True
+        if stage == "error":
+            return False
+        time.sleep(10)
+    _set_stage("error", "Reserva demorou demais para ficar pronta.")
+    return False
 
 
 _fallback_thread = None
@@ -757,7 +809,7 @@ def _aux_install(pod_id):
         else:
             _set_stage("error", "Pod não respondeu para instalação.")
             return
-        if _pod_health(None, pod_id):
+        if _pod_health(None, pod_id) and _comfy_health(None, pod_id):
             _set_stage("ready")
             return
         check = _exec(None, key, pod_id,
@@ -847,10 +899,34 @@ def _aux_install(pod_id):
               "> data/logs/entrypoint.log 2>&1 & echo SUBINDO", timeout=15)
         for _ in range(60):
             if _pod_health(None, pod_id):
+                break
+            time.sleep(10)
+        else:
+            _set_stage("error", "Backend do Pod não respondeu na porta 8000.")
+            return
+        # ComfyUI/CUDA: sem isso a GPU não gera nada neste host.
+        for attempt in range(3):
+            if _comfy_health(None, pod_id):
                 _set_stage("ready", "Versão forte no ar. Gere pelo app!")
                 return
-            time.sleep(10)
-        _set_stage("error", "Backend do Pod não respondeu na porta 8000.")
+            try:
+                _exec(None, key, pod_id,
+                      "pgrep -f '[m]ain.py.*8188' >/dev/null || "
+                      "(cd /workspace/ComfyUI && nohup "
+                      "/workspace/comfy-venv/bin/python main.py "
+                      "--listen 0.0.0.0 --port 8188 > "
+                      "/workspace/beyond-studio-ai/data/logs/comfyui.log "
+                      "2>&1 &); echo COMFY_TENTANDO", timeout=15)
+            except Exception:
+                pass
+            for _ in range(12):
+                if _comfy_health(None, pod_id):
+                    _set_stage("ready",
+                               "Versão forte no ar. Gere pelo app!")
+                    return
+                time.sleep(10)
+        _set_stage("error", "ComfyUI/CUDA não subiu neste host "
+                            "(GPU inutilizável aqui).")
     except Exception as e:
         LOG.exception("auxiliar de instalação falhou")
         _set_stage("error", f"Auxiliar falhou: {str(e)[:200]}")
