@@ -557,7 +557,7 @@ def _activate(http, entry, pod_id, price, detail):
 
 
 def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30,
-                    rounds=3, round_sleep_s=240):
+                    rounds=8, round_sleep_s=240):
     for round_no in range(rounds if http is None else 1):
         result = _chain_round(http, primary_attempts_left, sleep_s)
         if result.get("ok") or http is not None:
