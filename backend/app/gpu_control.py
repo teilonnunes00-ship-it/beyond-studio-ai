@@ -48,7 +48,12 @@ def _headers(api_key):
 
 
 def _client(http):
-    return http or httpx.Client(timeout=30)
+    if http:
+        return http
+    # trust_env=False: NO_PROXY desta VM traz "[::1]" e quebra o parser
+    # do httpx ("Invalid port: ':1]'"). Proxy de saída vai explícito.
+    proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY") or None
+    return httpx.Client(timeout=30, trust_env=False, proxy=proxy)
 
 
 def api_key():
