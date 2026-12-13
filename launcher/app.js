@@ -11,6 +11,11 @@
   // Pacote da versão forte hospedado JUNTO do launcher (mesma pasta).
   const packageUrl = new URL("beyond-studio-ai.zip", location.href).href;
 
+  // Chave Pixabay padrão já preenchida (decisão do dono, 13 dez 2026):
+  // ela é PÚBLICA neste site — qualquer pessoa pode vê-la/usá-la.
+  // Pode ser trocada ou apagada no campo; valor salvo no aparelho vence.
+  const DEFAULT_PIXABAY_KEY = "59147137-51706fd4d7f5121a317084d4b";
+
   let busy = false;
   let lastStatus = null;
 
@@ -32,7 +37,8 @@
     const s = LS.get("beyond-launcher-settings") || {};
     $("admin-email").value = s.adminEmail || "";
     $("admin-password").value = s.adminPassword || "";
-    $("pixabay-key").value = s.pixabayKey || "";
+    $("pixabay-key").value = s.pixabayKey !== undefined
+      ? s.pixabayKey : DEFAULT_PIXABAY_KEY;
   }
   function apiKey() { return (LS.get("beyond-launcher-key") || "").trim(); }
   function msg(text) { $("msg").textContent = text || ""; }

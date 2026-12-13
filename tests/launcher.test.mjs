@@ -175,3 +175,14 @@ test("desligar para todos os Pods do Beyond (stop, nunca terminate)", async () =
   assert.ok(actions.every((c) => JSON.parse(c.body).action === "stop"));
   assert.ok(!calls.some((c) => c.url.includes("outro")));
 });
+
+test("pixabay: chave padrão já preenchida, valor salvo vence", async () => {
+  const { readFileSync } = await import("node:fs");
+  const app = readFileSync(new URL("../launcher/app.js", import.meta.url), "utf8");
+  const m = app.match(/DEFAULT_PIXABAY_KEY = "([^"]+)"/);
+  assert.ok(m && m[1].length > 10, "chave padrão presente");
+  assert.ok(app.includes("s.pixabayKey !== undefined"),
+    "só usa padrão quando não há valor salvo");
+  const html = readFileSync(new URL("../launcher/index.html", import.meta.url), "utf8");
+  assert.ok(html.includes("pública"), "aviso de chave pública na interface");
+});
