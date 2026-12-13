@@ -26,8 +26,27 @@ echo "== aapt2 compile/link =="
   --min-sdk-version 26 --target-sdk-version 34 \
   "$BUILD/compiled.zip"
 
+echo "== URL do túnel embutida =="
+# Fonte compilada é uma cópia: a URL atual de data/tunnel-url.txt vira
+# o fallback embutido (DEFAULT_CONTROLLER_URL) sem sujar o fonte no git.
+mkdir -p "$BUILD/src"
+cp -r src/* "$BUILD/src/"
+TUNNEL_FILE="../../data/tunnel-url.txt"
+if [ -f "$TUNNEL_FILE" ]; then
+  TUNNEL_URL="$(tr -d '[:space:]' < "$TUNNEL_FILE")"
+  if printf '%s' "$TUNNEL_URL" | grep -Eq '^https://[A-Za-z0-9.-]+$'; then
+    sed -i "s|https://[A-Za-z0-9.-]*\.hostc\.app|$TUNNEL_URL|" \
+      "$BUILD/src/com/beyond/studio/StudioActivity.java"
+    echo "fallback embutido: $TUNNEL_URL"
+  else
+    echo "aviso: data/tunnel-url.txt inválido; mantendo URL do fonte"
+  fi
+else
+  echo "aviso: sem data/tunnel-url.txt; mantendo URL do fonte"
+fi
+
 echo "== javac =="
-find src "$BUILD/gen" -name '*.java' > "$BUILD/sources.txt"
+find "$BUILD/src" "$BUILD/gen" -name '*.java' > "$BUILD/sources.txt"
 javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$ANDROID_JAR" \
   -d "$BUILD/classes" @"$BUILD/sources.txt"
 
@@ -49,7 +68,12 @@ fi
   --key-pass pass:android --out "$BUILD/beyond-studio-ai.apk" "$BUILD/aligned.apk"
 
 echo "== verificar =="
-"$BT/apksigner" verify --verbose "$BUILD/beyond-studio-ai.apk" | head -5
-"$BT/aapt2" dump badging "$BUILD/beyond-studio-ai.apk" | head -8
+# Sem "| head" direto: com pipefail, o SIGPIPE do produtor derruba o build.
+"$BT/apksigner" verify --verbose "$BUILD/beyond-studio-ai.apk" \
+  > "$BUILD/verify.txt"
+head -5 "$BUILD/verify.txt"
+"$BT/aapt2" dump badging "$BUILD/beyond-studio-ai.apk" \
+  > "$BUILD/badging.txt"
+head -8 "$BUILD/badging.txt"
 ls -lh "$BUILD/beyond-studio-ai.apk"
 echo "APK pronto: $PWD/$BUILD/beyond-studio-ai.apk"

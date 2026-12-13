@@ -43,11 +43,15 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Modo Estúdio conectado (v3): acessa TODOS os recursos do backend
+ * Modo Estúdio conectado (v4): acessa TODOS os recursos do backend
  * Beyond — produções/agentes, editor de timeline, legendas animadas,
  * bancos livres, modelos e controle da GPU RunPod (ligar/desligar).
  * O backend local é o controlador; com a GPU pronta o app troca para
- * a URL do Pod (versão forte) automaticamente.
+ * a URL do Pod (versão forte). Ao ligar, o cartão GPU vira um
+ * auxiliar de ligação: checklist de etapas (criar Pod → ligar →
+ * instalar versão forte → baixar modelos → pronta) com spinner na
+ * etapa atual, barra de progresso %, cronômetro, custo e saldo,
+ * acompanhando o campo "stage" do backend a cada ~5s.
  */
 public class StudioActivity extends Activity {
 
@@ -63,6 +67,15 @@ public class StudioActivity extends Activity {
     private boolean onPod = false;
     private JSONObject gpuStatus;
     private long gpuStatusAtMs = 0;
+    private long gpuLastRefreshMs = 0;
+    private boolean gpuRefreshInFlight = false;
+    private boolean gpuConnectInFlight = false;
+    private boolean gpuHomeVisible = false;
+    private boolean gpuStartingLocal = false; // tocou Ligar nesta sessão
+    private boolean gpuWasStarting = false;   // viu a GPU ligando
+    private int gpuLastStep = -1;             // última etapa conhecida
+    private String gpuConnError = "";         // falha transitória de status
+    private String gpuBusyLabel = null;       // ação ligar/desligar em curso
     private Runnable poller;
     private String currentProductionId;
     private File downloadedVideo;
@@ -102,6 +115,10 @@ public class StudioActivity extends Activity {
 
     private LinearLayout screen(String title) {
         stopPolling();
+        gpuHomeVisible = false;
+        gpuCardText = null;
+        gpuToggleBtn = null;
+        gpuPanel = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
@@ -351,7 +368,25 @@ public class StudioActivity extends Activity {
 
     // ---------------------------------------------------------------- home
     private TextView gpuCardText;
+    private TextView gpuTitleText;
     private Button gpuToggleBtn;
+    private Button gpuUseBtn;
+    private LinearLayout gpuPanel;          // auxiliar de ligação
+    private TextView gpuStageText;          // stage_label do backend
+    private TextView gpuDetailText;         // detail em português
+    private TextView gpuTimerText;          // cronômetro · custo · saldo
+    private ProgressBar gpuProgress;        // barra % (ou indeterminada)
+    private TextView gpuPctText;
+    private final TextView[] gpuStepTexts = new TextView[5];
+    private final ProgressBar[] gpuStepSpinners = new ProgressBar[5];
+
+    private static final String[] GPU_STEPS = {
+            "1. Criando o Pod",
+            "2. Ligando a GPU",
+            "3. Instalando a versão forte",
+            "4. Baixando modelos de IA",
+            "5. GPU pronta",
+    };
 
     private void showHome() {
         LinearLayout root = screen("Beyond Studio AI");
@@ -360,8 +395,86 @@ public class StudioActivity extends Activity {
                 : "Servidor: controlador (sem GPU). Ligue a GPU para gerar "
                         + "com Wan/FLUX direto no Pod.", 14, MUTED);
 
-        label(root, "GPU RunPod — RTX 4090 Community · US$ 0,35/h");
+        gpuTitleText = label(root,
+                "GPU RunPod — RTX 4090 Community · US$ 0,35/h");
         gpuCardText = text(root, "Consultando status da GPU…", 15, Color.WHITE);
+
+        // Auxiliar de ligação: checklist de etapas + progresso.
+        gpuPanel = new LinearLayout(this);
+        gpuPanel.setOrientation(LinearLayout.VERTICAL);
+        gpuPanel.setBackgroundColor(CARD);
+        gpuPanel.setPadding(dp(14), dp(10), dp(14), dp(12));
+        LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        panelLp.topMargin = dp(8);
+        gpuPanel.setLayoutParams(panelLp);
+        gpuPanel.setVisibility(View.GONE);
+        root.addView(gpuPanel);
+
+        gpuStageText = new TextView(this);
+        gpuStageText.setTextColor(Color.WHITE);
+        gpuStageText.setTextSize(16);
+        gpuPanel.addView(gpuStageText);
+
+        for (int i = 0; i < GPU_STEPS.length; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(3), 0, dp(3));
+            ProgressBar spinner = new ProgressBar(this);
+            spinner.setIndeterminate(true);
+            spinner.setLayoutParams(new LinearLayout.LayoutParams(
+                    dp(22), dp(22)));
+            spinner.setVisibility(View.INVISIBLE);
+            row.addView(spinner);
+            gpuStepSpinners[i] = spinner;
+            TextView step = new TextView(this);
+            step.setText(GPU_STEPS[i]);
+            step.setTextColor(MUTED);
+            step.setTextSize(15);
+            step.setPadding(dp(8), 0, 0, 0);
+            row.addView(step);
+            gpuStepTexts[i] = step;
+            gpuPanel.addView(row);
+        }
+
+        LinearLayout barRow = new LinearLayout(this);
+        barRow.setOrientation(LinearLayout.HORIZONTAL);
+        barRow.setGravity(Gravity.CENTER_VERTICAL);
+        barRow.setPadding(0, dp(8), 0, 0);
+        gpuProgress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        gpuProgress.setMax(100);
+        gpuProgress.setLayoutParams(new LinearLayout.LayoutParams(
+                0, dp(14), 1f));
+        barRow.addView(gpuProgress);
+        gpuPctText = new TextView(this);
+        gpuPctText.setTextColor(Color.WHITE);
+        gpuPctText.setTextSize(15);
+        gpuPctText.setPadding(dp(10), 0, 0, 0);
+        barRow.addView(gpuPctText);
+        gpuPanel.addView(barRow);
+
+        gpuDetailText = new TextView(this);
+        gpuDetailText.setTextColor(MUTED);
+        gpuDetailText.setTextSize(14);
+        gpuDetailText.setPadding(0, dp(8), 0, 0);
+        gpuPanel.addView(gpuDetailText);
+
+        gpuTimerText = new TextView(this);
+        gpuTimerText.setTextColor(Color.WHITE);
+        gpuTimerText.setTextSize(14);
+        gpuTimerText.setPadding(0, dp(4), 0, 0);
+        gpuPanel.addView(gpuTimerText);
+
+        gpuUseBtn = button(root, "▶ Usar o estúdio na GPU (versão forte)",
+                ACCENT, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        connectToPod(true);
+                    }
+                });
+        gpuUseBtn.setVisibility(View.GONE);
         gpuToggleBtn = button(root, "GPU", CARD, new View.OnClickListener() {
             @Override public void onClick(View v) { onGpuToggle(); }
         });
@@ -389,6 +502,7 @@ public class StudioActivity extends Activity {
                         @Override public void onClick(View v) {
                             api = controller;
                             onPod = false;
+                            gpuWasStarting = false; // não voltar sozinho
                             showHome();
                             refreshGpu(false);
                         }
@@ -402,110 +516,368 @@ public class StudioActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { finish(); }
                 });
+        gpuHomeVisible = true;
         updateGpuCard();
-        pollEvery(5000, new Runnable() {
-            @Override public void run() { refreshGpu(false); }
+        // Relógio local de 1s (cronômetro/custo) + status a cada ~5s
+        // só enquanto a GPU está ligando (não em ready/off/error).
+        pollEvery(1000, new Runnable() {
+            @Override public void run() {
+                updateGpuCard();
+                if ((gpuIsTransitioning() || gpuStatus == null)
+                        && System.currentTimeMillis() - gpuLastRefreshMs
+                                >= 5000) {
+                    refreshGpu(false);
+                }
+            }
         });
     }
 
+    /** Etapa atual do backend; deriva de "state" se o servidor for antigo. */
+    private String gpuStage() {
+        if (gpuStatus == null) return gpuStartingLocal ? "creating" : "";
+        String stage = gpuStatus.optString("stage", "");
+        if (!stage.isEmpty()) return stage;
+        String state = gpuStatus.optString("state", "");
+        if ("starting".equals(state)) return "starting";
+        return state; // off / ready / error / no_key
+    }
+
+    private boolean gpuIsTransitioning() {
+        if (gpuStartingLocal) return true;
+        String stage = gpuStage();
+        return "creating".equals(stage) || "starting".equals(stage)
+                || "installing".equals(stage)
+                || "downloading_models".equals(stage);
+    }
+
+    /** Índice 0-4 da etapa no checklist, ou -1 (off/error/no_key). */
+    private static int gpuStepIndex(String stage) {
+        if ("creating".equals(stage)) return 0;
+        if ("starting".equals(stage)) return 1;
+        if ("installing".equals(stage)) return 2;
+        if ("downloading_models".equals(stage)) return 3;
+        if ("ready".equals(stage)) return 4;
+        return -1;
+    }
+
+    /** Texto limpo p/ tela: nunca JSON cru, nunca vazio gigante. */
+    private static String cleanDetail(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        if (s.startsWith("{") || s.startsWith("[")) {
+            try {
+                JSONObject o = new JSONObject(s);
+                String d = o.optString("detail", "");
+                if (d.isEmpty()) d = o.optString("message", "");
+                if (!d.isEmpty() && !d.trim().startsWith("{")) return d.trim();
+            } catch (Exception ignored) { }
+            return "O servidor respondeu de um jeito inesperado. "
+                    + "Toque em Tentar de novo.";
+        }
+        if (s.length() > 300) s = s.substring(0, 300) + "…";
+        return s;
+    }
+
     private void updateGpuCard() {
-        if (gpuCardText == null) return;
-        if (gpuStatus == null) {
+        if (gpuCardText == null || gpuToggleBtn == null) return;
+        if (gpuStatus == null && !gpuStartingLocal) {
             gpuCardText.setText("Consultando status da GPU…");
             gpuToggleBtn.setText("…");
             gpuToggleBtn.setEnabled(false);
+            if (gpuPanel != null) gpuPanel.setVisibility(View.GONE);
+            if (gpuUseBtn != null) gpuUseBtn.setVisibility(View.GONE);
             return;
         }
-        String state = gpuStatus.optString("state", "?");
-        long secs = gpuStatus.optLong("session_seconds", 0)
-                + (gpuStatusAtMs > 0
-                        ? (System.currentTimeMillis() - gpuStatusAtMs) / 1000 : 0);
-        double cost = gpuStatus.optDouble("session_cost_usd", 0)
-                + Math.max(0, secs - gpuStatus.optLong("session_seconds", 0))
-                        / 3600.0 * 0.35;
-        String balance = gpuStatus.isNull("balance_usd") ? ""
+        String state = gpuStatus == null ? "starting"
+                : gpuStatus.optString("state", "?");
+        String stage = gpuStage();
+        int step = gpuStepIndex(stage);
+        if (step >= 0 && step < 4) gpuLastStep = step;
+        boolean transitioning = gpuIsTransitioning();
+        boolean ready = "ready".equals(state) || "ready".equals(stage);
+        boolean error = "error".equals(state) || "error".equals(stage);
+        double price = gpuStatus == null ? 0.35
+                : gpuStatus.optDouble("price_usd_hour", 0.35);
+        if (price <= 0) price = 0.35;
+        long baseSecs = gpuStatus == null ? 0
+                : gpuStatus.optLong("session_seconds", 0);
+        long secs = baseSecs + (gpuStatusAtMs > 0
+                ? Math.max(0, (System.currentTimeMillis() - gpuStatusAtMs)
+                        / 1000) : 0);
+        double cost = (gpuStatus == null ? 0
+                : gpuStatus.optDouble("session_cost_usd", 0))
+                + Math.max(0, secs - baseSecs) / 3600.0 * price;
+        String balance = (gpuStatus == null
+                || gpuStatus.isNull("balance_usd")) ? ""
                 : String.format(Locale.US, " · saldo US$ %.2f",
                         gpuStatus.optDouble("balance_usd"));
-        if ("no_key".equals(state)) {
-            gpuCardText.setText("⚠️ " + gpuStatus.optString("instructions"));
+        String stageLabel = gpuStatus == null ? "Criando o Pod…"
+                : cleanDetail(gpuStatus.optString("stage_label", ""));
+        String detail = gpuStatus == null
+                ? "Enviando o pedido para ligar a GPU…"
+                : cleanDetail(gpuStatus.optString("detail", ""));
+        if (!gpuConnError.isEmpty() && transitioning) {
+            detail = gpuConnError;
+        }
+        if (gpuTitleText != null) {
+            gpuTitleText.setText(String.format(Locale.US,
+                    "GPU RunPod — RTX 4090 Community · US$ %.2f/h", price));
+        }
+
+        // Painel auxiliar: visível ligando, pronta ou em erro.
+        boolean showPanel = transitioning || ready || error;
+        if (gpuPanel != null) {
+            gpuPanel.setVisibility(showPanel ? View.VISIBLE : View.GONE);
+        }
+        if (showPanel && gpuStageText != null) {
+            if (ready) {
+                gpuStageText.setText("🟢 GPU pronta!");
+                gpuStageText.setTextColor(Color.rgb(74, 222, 128));
+            } else if (error) {
+                gpuStageText.setText(stageLabel.isEmpty()
+                        ? "🔴 Algo deu errado ao ligar a GPU"
+                        : "🔴 " + stageLabel);
+                gpuStageText.setTextColor(Color.rgb(248, 113, 113));
+            } else {
+                gpuStageText.setText("🟡 " + (stageLabel.isEmpty()
+                        ? "Ligando a GPU…" : stageLabel));
+                gpuStageText.setTextColor(Color.WHITE);
+            }
+            for (int i = 0; i < GPU_STEPS.length; i++) {
+                TextView tv = gpuStepTexts[i];
+                ProgressBar sp = gpuStepSpinners[i];
+                if (tv == null) continue;
+                boolean done = ready || (step >= 0 && i < step)
+                        || (error && gpuLastStep >= 0 && i < gpuLastStep);
+                boolean current = transitioning && i == Math.max(step, 0);
+                boolean failed = error && i == gpuLastStep;
+                tv.setText((done ? "✅ " : failed ? "❌ " : current ? "▶ "
+                        : "○ ") + GPU_STEPS[i]);
+                tv.setTextColor(done ? Color.rgb(74, 222, 128)
+                        : failed ? Color.rgb(248, 113, 113)
+                        : current ? Color.WHITE : MUTED);
+                if (sp != null) {
+                    sp.setVisibility(current ? View.VISIBLE
+                            : View.INVISIBLE);
+                }
+            }
+            Integer pct = null;
+            if (gpuStatus != null && !gpuStatus.isNull("progress_pct")) {
+                pct = Math.max(0, Math.min(100,
+                        gpuStatus.optInt("progress_pct", 0)));
+            }
+            if (ready) pct = Integer.valueOf(100);
+            if (gpuProgress != null) {
+                if (pct == null) {
+                    gpuProgress.setIndeterminate(true);
+                } else {
+                    gpuProgress.setIndeterminate(false);
+                    gpuProgress.setProgress(pct.intValue());
+                }
+            }
+            if (gpuPctText != null) {
+                gpuPctText.setText(pct == null ? "…" : pct + "%");
+            }
+            if (gpuDetailText != null) {
+                gpuDetailText.setText(detail);
+                gpuDetailText.setVisibility(detail.isEmpty()
+                        ? View.GONE : View.VISIBLE);
+                gpuDetailText.setTextColor(error
+                        ? Color.rgb(248, 113, 113) : MUTED);
+            }
+            if (gpuTimerText != null) {
+                gpuTimerText.setText(String.format(Locale.US,
+                        "⏱ %02d:%02d:%02d · custo acumulado US$ %.2f%s",
+                        secs / 3600, (secs % 3600) / 60, secs % 60,
+                        cost, balance));
+            }
+        }
+        if (gpuUseBtn != null) {
+            gpuUseBtn.setVisibility(ready && !onPod
+                    ? View.VISIBLE : View.GONE);
+            gpuUseBtn.setEnabled(!gpuConnectInFlight);
+            gpuUseBtn.setText(gpuConnectInFlight
+                    ? "Conectando na GPU…"
+                    : "▶ Usar o estúdio na GPU (versão forte)");
+        }
+
+        if ("no_key".equals(state) || "no_key".equals(stage)) {
+            String instructions = gpuStatus == null ? ""
+                    : cleanDetail(gpuStatus.optString("instructions", ""));
+            gpuCardText.setText("⚠️ " + (instructions.isEmpty()
+                    ? detail : instructions));
             gpuToggleBtn.setText("Colar chave do RunPod");
             gpuToggleBtn.setBackgroundColor(ACCENT);
             gpuToggleBtn.setEnabled(true);
-        } else if ("ready".equals(state) || "starting".equals(state)) {
-            gpuCardText.setText(("ready".equals(state)
-                    ? "🟢 GPU LIGADA e pronta" : "🟡 GPU ligando…")
+        } else if (ready) {
+            gpuCardText.setText("🟢 GPU pronta"
+                    + (onPod ? " — você já está usando a versão forte"
+                            : " — toque abaixo para usar o estúdio nela")
                     + String.format(Locale.US,
-                            "\nSessão: %02d:%02d:%02d · custo estimado US$ %.2f%s",
+                            "\nSessão: %02d:%02d:%02d · custo US$ %.2f%s",
                             secs / 3600, (secs % 3600) / 60, secs % 60,
-                            cost, balance)
-                    + "\n" + gpuStatus.optString("detail"));
+                            cost, balance));
             gpuToggleBtn.setText("⏻ DESLIGAR GPU (parar de cobrar)");
             gpuToggleBtn.setBackgroundColor(RED);
             gpuToggleBtn.setEnabled(true);
-        } else if ("error".equals(state)) {
-            gpuCardText.setText("🔴 Erro na GPU: " + gpuStatus.optString("detail"));
-            gpuToggleBtn.setText("Tentar ligar de novo");
+        } else if (transitioning) {
+            gpuCardText.setText("🟡 Ligando a GPU — acompanhe as etapas "
+                    + "abaixo. Pode levar alguns minutos na primeira vez "
+                    + "(instalação + modelos).");
+            gpuToggleBtn.setText("⏻ DESLIGAR GPU (cancelar e parar de cobrar)");
+            gpuToggleBtn.setBackgroundColor(RED);
+            gpuToggleBtn.setEnabled(true);
+        } else if (error) {
+            gpuCardText.setText("🔴 Não consegui ligar a GPU."
+                    + (detail.isEmpty() ? "" : "\n" + detail)
+                    + balance);
+            gpuToggleBtn.setText("↻ Tentar de novo");
             gpuToggleBtn.setBackgroundColor(GREEN);
             gpuToggleBtn.setEnabled(true);
         } else {
-            gpuCardText.setText("⚪ GPU desligada — US$ 0,00/h" + balance
-                    + "\n" + gpuStatus.optString("detail"));
-            gpuToggleBtn.setText("⏻ Ligar GPU (US$ 0,35/h)");
+            gpuCardText.setText(String.format(Locale.US,
+                    "⚪ GPU desligada — US$ 0,00/h%s", balance)
+                    + (detail.isEmpty() ? "" : "\n" + detail));
+            gpuToggleBtn.setText(String.format(Locale.US,
+                    "⏻ Ligar GPU (US$ %.2f/h)", price));
             gpuToggleBtn.setBackgroundColor(GREEN);
             gpuToggleBtn.setEnabled(true);
+        }
+        if (gpuBusyLabel != null) {
+            gpuToggleBtn.setText(gpuBusyLabel);
+            gpuToggleBtn.setEnabled(false);
         }
     }
 
     private void refreshGpu(final boolean announce) {
-        async(new AsyncTask() {
-            @Override public void run() throws Exception {
-                controller.retryListener = retryToast();
-                JSONObject st;
+        if (gpuRefreshInFlight) return;
+        gpuRefreshInFlight = true;
+        gpuLastRefreshMs = System.currentTimeMillis();
+        runAsync(new Runnable() {
+            @Override public void run() {
                 try {
-                    st = controller.getObjResilient("/api/gpu/status");
-                } catch (Exception e) {
-                    if (!fallbackToDefaultUrl()) throw e;
                     controller.retryListener = retryToast();
-                    st = controller.getObjResilient("/api/gpu/status");
-                }
-                final JSONObject stFinal = st;
-                gpuStatus = stFinal;
-                gpuStatusAtMs = System.currentTimeMillis();
-                ui.post(new Runnable() {
-                    @Override public void run() { updateGpuCard(); }
-                });
-                // GPU pronta e ainda no controlador: troca p/ versão forte
-                if ("ready".equals(stFinal.optString("state")) && !onPod
-                        && !stFinal.isNull("pod_url")) {
+                    JSONObject st;
                     try {
-                        String podUrl = stFinal.getString("pod_url");
-                        String token = loginTo(podUrl,
-                                prefs.getString("email", ""),
-                                prefs.getString("password", ""), false);
-                        api = new ApiClient(podUrl, token);
-                        onPod = true;
-                        toast("GPU pronta! App conectado na versão forte do Pod 🟢");
-                        ui.post(new Runnable() {
-                            @Override public void run() { showHome(); }
-                        });
+                        st = controller.getObjResilient("/api/gpu/status");
                     } catch (Exception e) {
-                        if (announce) toast("GPU pronta, mas o login no Pod "
-                                + "falhou: " + e.getMessage()
-                                + " (confira BEYOND_ADMIN_* no Pod)");
+                        if (!fallbackToDefaultUrl()) throw e;
+                        controller.retryListener = retryToast();
+                        st = controller.getObjResilient("/api/gpu/status");
                     }
+                    applyGpuStatus(st);
+                    gpuConnError = "";
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
+                    // Ligou acompanhando pelo app: entra na versão forte
+                    // sozinho. Se a GPU já estava pronta ao abrir (ou o
+                    // usuário voltou ao controlador), quem troca é o
+                    // botão "Usar o estúdio na GPU".
+                    if ("ready".equals(st.optString("state")) && !onPod
+                            && gpuWasStarting
+                            && !st.isNull("pod_url")) {
+                        gpuWasStarting = false;
+                        connectToPod(announce);
+                    }
+                } catch (Exception e) {
+                    // Falha transitória de status não vira "erro da GPU":
+                    // mantém o painel e o polling tenta de novo em ~5s.
+                    gpuConnError = "Conexão com o servidor caiu por um "
+                            + "instante; tentando de novo…";
+                    gpuLastRefreshMs = System.currentTimeMillis();
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
+                    if (announce) {
+                        toast(cleanDetail(e.getMessage()));
+                    }
+                } finally {
+                    gpuRefreshInFlight = false;
+                }
+            }
+        });
+    }
+
+    /** Guarda um status vindo do backend e atualiza flags de transição. */
+    private void applyGpuStatus(JSONObject st) {
+        gpuStatus = st;
+        gpuStatusAtMs = System.currentTimeMillis();
+        String stage = st.optString("stage", "");
+        String state = st.optString("state", "");
+        if ("creating".equals(stage) || "starting".equals(stage)
+                || "installing".equals(stage)
+                || "downloading_models".equals(stage)
+                || "starting".equals(state)) {
+            gpuWasStarting = true;
+            gpuStartingLocal = false; // o backend já assumiu a ligação
+        } else if ("off".equals(state) || "error".equals(state)
+                || "no_key".equals(state)) {
+            gpuStartingLocal = false;
+            if (!"error".equals(state)) gpuWasStarting = false;
+        }
+    }
+
+    /** Troca o servidor ativo para o Pod (versão forte). */
+    private void connectToPod(final boolean announce) {
+        if (gpuConnectInFlight || onPod) return;
+        if (gpuStatus == null || gpuStatus.isNull("pod_url")) {
+            if (announce) toast("A GPU ainda não informou o endereço "
+                    + "do Pod. Atualize o status e tente de novo.");
+            return;
+        }
+        final String podUrl = gpuStatus.optString("pod_url", "");
+        if (podUrl.isEmpty()) return;
+        gpuConnectInFlight = true;
+        ui.post(new Runnable() {
+            @Override public void run() { updateGpuCard(); }
+        });
+        runAsync(new Runnable() {
+            @Override public void run() {
+                try {
+                    String token = loginTo(podUrl,
+                            prefs.getString("email", ""),
+                            prefs.getString("password", ""), false);
+                    api = new ApiClient(podUrl, token);
+                    onPod = true;
+                    gpuWasStarting = false;
+                    toast("GPU pronta! App conectado na versão forte "
+                            + "do Pod 🟢");
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (gpuHomeVisible) showHome();
+                            else updateGpuCard();
+                        }
+                    });
+                } catch (Exception e) {
+                    toast("GPU pronta, mas o login no Pod falhou: "
+                            + cleanDetail(e.getMessage())
+                            + " Toque em \"Usar o estúdio na GPU\" "
+                            + "para tentar de novo.");
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
+                } finally {
+                    gpuConnectInFlight = false;
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
                 }
             }
         });
     }
 
     private void setGpuBtnBusy(final String label) {
+        gpuBusyLabel = label;
         ui.post(new Runnable() {
-            @Override public void run() {
-                if (gpuToggleBtn != null) {
-                    gpuToggleBtn.setEnabled(false);
-                    gpuToggleBtn.setText(label);
-                }
-            }
+            @Override public void run() { updateGpuCard(); }
+        });
+    }
+
+    private void clearGpuBusy() {
+        gpuBusyLabel = null;
+        ui.post(new Runnable() {
+            @Override public void run() { updateGpuCard(); }
         });
     }
 
@@ -528,30 +900,52 @@ public class StudioActivity extends Activity {
     }
 
     private void onGpuToggle() {
-        if (gpuStatus == null) return;
-        String state = gpuStatus.optString("state", "");
-        if ("no_key".equals(state)) {
+        if (gpuStatus == null && !gpuStartingLocal) return;
+        String state = gpuStatus == null ? "starting"
+                : gpuStatus.optString("state", "");
+        String stage = gpuStage();
+        if ("no_key".equals(state) || "no_key".equals(stage)) {
             showGpuKeyDialog();
-        } else if ("ready".equals(state) || "starting".equals(state)) {
+        } else if ("ready".equals(state) || gpuIsTransitioning()) {
             confirm("Desligar a GPU?",
-                    "O Pod para e a cobrança de US$ 0,35/h acaba. "
+                    "O Pod para e a cobrança por hora acaba. "
                             + "Modelos e produções ficam salvos no volume.",
                     new Runnable() {
                         @Override public void run() {
                             setGpuBtnBusy("Desligando…");
-                            async(new AsyncTask() {
-                                @Override public void run() throws Exception {
-                                    JSONObject r = gpuActionResilient(
-                                            "/api/gpu/stop");
-                                    toast(r.optString("detail", "GPU desligada"));
-                                    if (onPod) {
-                                        api = controller;
-                                        onPod = false;
+                            runAsync(new Runnable() {
+                                @Override public void run() {
+                                    try {
+                                        JSONObject r = gpuActionResilient(
+                                                "/api/gpu/stop");
+                                        applyGpuStatus(r);
+                                        gpuWasStarting = false;
+                                        gpuStartingLocal = false;
+                                        toast(cleanDetail(r.optString(
+                                                "detail",
+                                                "GPU desligada")));
+                                        if (onPod) {
+                                            api = controller;
+                                            onPod = false;
+                                        }
+                                        ui.post(new Runnable() {
+                                            @Override public void run() {
+                                                if (gpuHomeVisible) {
+                                                    showHome();
+                                                } else {
+                                                    updateGpuCard();
+                                                }
+                                            }
+                                        });
+                                        refreshGpu(false);
+                                    } catch (Exception e) {
+                                        toast("Não consegui desligar: "
+                                                + cleanDetail(
+                                                        e.getMessage()));
+                                        refreshGpu(false);
+                                    } finally {
+                                        clearGpuBusy();
                                     }
-                                    refreshGpu(false);
-                                    ui.post(new Runnable() {
-                                        @Override public void run() { showHome(); }
-                                    });
                                 }
                             });
                         }
@@ -559,23 +953,86 @@ public class StudioActivity extends Activity {
         } else {
             confirm("Ligar a GPU?",
                     "Vai começar a cobrar ~US$ 0,35/h (RTX 4090 Community) "
-                            + "até você desligar. O botão DESLIGAR fica "
-                            + "sempre visível na tela inicial.",
+                            + "até você desligar. O auxiliar mostra cada "
+                            + "etapa (criar Pod, instalar, baixar modelos) "
+                            + "e o botão DESLIGAR fica sempre visível.",
                     new Runnable() {
                         @Override public void run() {
-                            setGpuBtnBusy("Ligando… (pode levar um instante)");
-                            async(new AsyncTask() {
-                                @Override public void run() throws Exception {
-                                    JSONObject r = gpuActionResilient(
-                                            "/api/gpu/start");
-                                    toast(r.optString("detail",
-                                            "GPU ligando…"));
-                                    refreshGpu(false);
-                                }
-                            });
+                            startGpu();
                         }
                     });
         }
+    }
+
+    /** Ligar: abre o auxiliar na hora e acompanha até ficar pronta. */
+    private void startGpu() {
+        gpuStartingLocal = true;
+        gpuWasStarting = true;
+        gpuLastStep = 0;
+        gpuConnError = "";
+        // Status otimista p/ o painel abrir já na etapa 1, sem esperar
+        // a resposta do servidor (que pode demorar criando o Pod).
+        try {
+            JSONObject optimistic = new JSONObject();
+            optimistic.put("state", "starting");
+            optimistic.put("stage", "creating");
+            optimistic.put("stage_label", "Criando o Pod…");
+            optimistic.put("detail",
+                    "Enviando o pedido para ligar a GPU…");
+            optimistic.put("session_seconds", 0);
+            optimistic.put("session_cost_usd", 0);
+            if (gpuStatus != null) {
+                if (!gpuStatus.isNull("balance_usd")) {
+                    optimistic.put("balance_usd",
+                            gpuStatus.optDouble("balance_usd"));
+                }
+                optimistic.put("price_usd_hour",
+                        gpuStatus.optDouble("price_usd_hour", 0.35));
+            }
+            gpuStatus = optimistic;
+            gpuStatusAtMs = System.currentTimeMillis();
+        } catch (Exception ignored) { }
+        updateGpuCard();
+        setGpuBtnBusy("Ligando… (enviando o pedido)");
+        runAsync(new Runnable() {
+            @Override public void run() {
+                try {
+                    JSONObject r = gpuActionResilient("/api/gpu/start");
+                    applyGpuStatus(r);
+                    gpuLastRefreshMs = System.currentTimeMillis();
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
+                    if ("ready".equals(r.optString("state")) && !onPod
+                            && !r.isNull("pod_url")) {
+                        gpuWasStarting = false;
+                        connectToPod(true);
+                    } else {
+                        refreshGpu(false);
+                    }
+                } catch (Exception e) {
+                    // Erro claro em português no cartão (nunca JSON cru),
+                    // com o botão "Tentar de novo" logo abaixo.
+                    gpuStartingLocal = false;
+                    gpuWasStarting = false;
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("state", "error");
+                        err.put("stage", "error");
+                        err.put("stage_label",
+                                "Não consegui ligar a GPU");
+                        err.put("detail", cleanDetail(e.getMessage()));
+                        gpuStatus = err;
+                        gpuStatusAtMs = System.currentTimeMillis();
+                    } catch (Exception ignored) { }
+                    ui.post(new Runnable() {
+                        @Override public void run() { updateGpuCard(); }
+                    });
+                } finally {
+                    clearGpuBusy();
+                }
+            }
+        });
     }
 
     private void showGpuKeyDialog() {

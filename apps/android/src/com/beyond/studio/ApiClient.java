@@ -92,11 +92,34 @@ public class ApiClient {
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         String text = in == null ? "" : readAll(in);
         if (code >= 400) {
-            String detail = text;
+            // Mensagem em português p/ tela — nunca JSON cru.
+            String detail = "";
             try {
-                detail = new JSONObject(text).optString("detail", text);
+                Object d = new JSONObject(text).opt("detail");
+                if (d instanceof String) {
+                    detail = (String) d;
+                } else if (d instanceof JSONObject) {
+                    JSONObject o = (JSONObject) d;
+                    detail = o.optString("detail",
+                            o.optString("message", ""));
+                } else if (d instanceof JSONArray
+                        && ((JSONArray) d).length() > 0) {
+                    Object first = ((JSONArray) d).opt(0);
+                    if (first instanceof JSONObject) {
+                        detail = ((JSONObject) first)
+                                .optString("msg", "");
+                    } else if (first instanceof String) {
+                        detail = (String) first;
+                    }
+                }
             } catch (Exception ignored) { }
-            throw new ApiException(code, friendly(code, detail));
+            if (detail == null || detail.trim().isEmpty()
+                    || detail.trim().startsWith("{")
+                    || detail.trim().startsWith("[")) {
+                detail = "o servidor recusou o pedido (código "
+                        + code + "). Tente de novo.";
+            }
+            throw new ApiException(code, friendly(code, detail.trim()));
         }
         text = text.trim();
         if (text.startsWith("[")) return new JSONArray(text);

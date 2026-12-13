@@ -79,3 +79,21 @@ o app troca sozinho para a URL embutida na versão. No servidor,
 `scripts/run_tunnel.sh` ganhou watchdog que religa backend/shim em
 segundos preservando a URL pública (log em
 `data/logs/tunnel-watchdog.log`).
+
+## v4 — Auxiliar de ligação da GPU (versionCode 4)
+
+Ao tocar **Ligar GPU**, o cartão vira um auxiliar de ligação: painel de
+etapas com checklist (1 Criando o Pod → 2 Ligando a GPU → 3 Instalando a
+versão forte → 4 Baixando modelos de IA → 5 GPU pronta), spinner na etapa
+atual, barra de progresso com % (`progress_pct`; indeterminada quando o
+backend ainda não sabe), `stage_label` + `detail` em português,
+cronômetro, custo acumulado e saldo. O status é consultado a cada ~5s só
+enquanto a GPU está ligando (`stage` creating/starting/installing/
+downloading_models); o cronômetro anda localmente a cada 1s. Pronta: selo
+verde "GPU pronta", botão **Usar o estúdio na GPU** (troca para a
+`pod_url`; quem ligou pelo app entra sozinho) e **DESLIGAR** sempre
+visível. Erro mostra a mensagem em português (nunca JSON cru) com botão
+**Tentar de novo**; o retry automático 5x em 502/rede e a troca
+automática de URL do túnel continuam. O `build.sh` lê
+`../../data/tunnel-url.txt` no momento do build e embute essa URL como
+fallback (numa cópia do fonte, sem sujar o git).
