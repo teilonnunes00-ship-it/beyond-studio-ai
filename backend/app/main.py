@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, editor, pipeline, runpod_client, stock, subtitles
+from . import agents, auth, config, db, editor, gpu_control, pipeline, runpod_client, stock, subtitles
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -13,9 +13,24 @@ app = FastAPI(title="BEYOND STUDIO AI", version="0.1.0",
                           "cenas consistentes → clipes → montagem → MP4.")
 ROOT = Path(__file__).resolve().parents[2]
 
+from fastapi import Header as _Header
+def guarded_user(authorization: str = _Header(default="")):
+    if config.public_tunnel():
+        return auth.current_user(authorization)
+    return None
+
 @app.on_event("startup")
 def startup():
     db.init()
+    # Usuário-semente (Pod GPU): mesmo login do controlador, via .env.
+    import os
+    email = os.getenv("BEYOND_ADMIN_EMAIL", "").strip().lower()
+    password = os.getenv("BEYOND_ADMIN_PASSWORD", "")
+    if email and password and not db.one(
+            "SELECT id FROM users WHERE email=?", (email,)):
+        db.insert("users", {"id": db.uid(), "email": email, "name": "Admin",
+                            "password_hash": auth.hash_password(password),
+                            "created_at": db.now()})
     pipeline.resume_pending()
 
 # ---- modelos de entrada ----
@@ -47,22 +62,28 @@ class EstimateIn(BaseModel):
 # ---- saúde / motores ----
 @app.get("/api/health")
 def health():
+    engines = [e.health() for e in ENGINES.values()]
+    if config.public_tunnel():
+        for e in engines:
+            e.pop("workers", None)
+            if "127.0.0.1" in str(e.get("detail", "")):
+                e["detail"] = "worker GPU offline" if not e.get("available") else "ok"
     return {"status": "ok", "service": "BEYOND STUDIO AI", "version": "0.1.0",
-            "engines": [e.health() for e in ENGINES.values()],
+            "engines": engines,
             "llm": config.LLM_MODEL if config.LLM_BASE_URL else "motor local (sem LLM configurado)",
             "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)",
-            "comfyui_workers": config.COMFYUI_URLS,
+            "comfyui_workers": [] if config.public_tunnel() else config.COMFYUI_URLS,
             "runpod_auto_stop": runpod_client.auto_stop_status()}
 
 @app.get("/api/presets")
-def presets():
+def presets(user=Depends(guarded_user)):
     """Presets de geração + preços de placa p/ o estimador (UI)."""
     return {"presets": {k: {**v, "input_sizes": {a: list(s) for a, s in v["input_sizes"].items()}}
                         for k, v in PRESETS.items()},
             "gpus": GPU_PRICES}
 
 @app.post("/api/estimate")
-def estimate(data: EstimateIn):
+def estimate(data: EstimateIn, user=Depends(guarded_user)):
     """Estimativa de custo GPU antes de gerar (não é orçamento)."""
     if data.preset not in PRESETS:
         raise HTTPException(422, f"Preset inválido. Opções: {list(PRESETS)}")
@@ -72,7 +93,7 @@ def estimate(data: EstimateIn):
     return estimate_cost(scenes, data.preset, data.gpu, data.workers)
 
 @app.get("/api/models")
-def models():
+def models(user=Depends(guarded_user)):
     """Catálogo de modelos gratuitos por etapa, com disponibilidade real."""
     catalog = catalog_with_status()
     return {"models": catalog,
@@ -81,7 +102,8 @@ def models():
             "video_fallback_chain": VIDEO_FALLBACK_CHAIN}
 
 @app.get("/api/stock/search")
-def stock_search(type: str = "image", q: str = "cinematic city night", limit: int = 8):
+def stock_search(type: str = "image", q: str = "cinematic city night", limit: int = 8,
+                 user=Depends(guarded_user)):
     """Bancos gratuitos de imagem/vídeo/áudio (Openverse, Wikimedia; Pexels/Pixabay com chave)."""
     try:
         return stock.search(type, q, limit=max(1, min(limit, 20)))
@@ -91,6 +113,8 @@ def stock_search(type: str = "image", q: str = "cinematic city night", limit: in
 # ---- usuários ----
 @app.post("/api/auth/register")
 def register(data: RegisterIn):
+    if config.disable_register():
+        raise HTTPException(403, "Cadastro fechado neste servidor de teste; use o login fornecido")
     if db.one("SELECT id FROM users WHERE email=?", (data.email.lower(),)):
         raise HTTPException(409, "E-mail já cadastrado")
     user = {"id": db.uid(), "email": data.email.lower(), "name": data.name,
@@ -293,7 +317,7 @@ class SubtitleStyleIn(BaseModel):
     apply: bool = True
 
 @app.get("/api/subtitle-presets")
-def subtitle_presets():
+def subtitle_presets(user=Depends(guarded_user)):
     """Modelos de legenda animada + fontes livres disponíveis."""
     return subtitles.catalog()
 
@@ -332,6 +356,28 @@ def put_subtitle_style(pid: str, data: SubtitleStyleIn,
     if not started:
         raise HTTPException(409, "Já existe uma edição em andamento nesta produção")
     return {"status": "rendering", "style": style, "screen_texts": texts}
+
+# ---- GPU RunPod (controlador: ligar/desligar/status pelo app) ----
+class GpuKeyIn(BaseModel):
+    api_key: str
+
+@app.get("/api/gpu/status")
+def gpu_status(user=Depends(auth.current_user)):
+    return gpu_control.status()
+
+@app.post("/api/gpu/start")
+def gpu_start(user=Depends(auth.current_user)):
+    result = gpu_control.start()
+    return result
+
+@app.post("/api/gpu/stop")
+def gpu_stop(user=Depends(auth.current_user)):
+    return gpu_control.stop()
+
+@app.post("/api/gpu/api-key")
+def gpu_api_key(data: GpuKeyIn, user=Depends(auth.current_user)):
+    """Grava a chave do RunPod só no .env do servidor (mascarada)."""
+    return gpu_control.set_api_key(data.api_key)
 
 # interface web (servida pelo próprio backend no MVP)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")

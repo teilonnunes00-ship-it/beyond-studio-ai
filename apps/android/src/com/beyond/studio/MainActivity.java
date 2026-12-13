@@ -126,11 +126,28 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Geração de vídeo 100% no seu celular");
+        subtitle.setText("Modo local: geração 100% no seu celular. "
+                + "Para todos os recursos (editor, bancos, GPU), abra o Estúdio.");
         subtitle.setTextColor(Color.rgb(160, 160, 190));
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         root.addView(subtitle);
+
+        Button studioBtn = new Button(this);
+        studioBtn.setText("☁️  Estúdio conectado (todos os recursos + GPU)");
+        studioBtn.setTextSize(16);
+        studioBtn.setBackgroundColor(Color.rgb(22, 163, 74));
+        studioBtn.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams studioLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
+        studioLp.topMargin = dp(16);
+        studioBtn.setLayoutParams(studioLp);
+        studioBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, StudioActivity.class));
+            }
+        });
+        root.addView(studioBtn);
 
         root.addView(label("Ideia / tema do vídeo"));
         ideaInput = new EditText(this);

@@ -52,3 +52,15 @@ SECRET = os.getenv("BEYOND_SECRET", "dev-secret-change-me")
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+# Modo túnel público de teste (app Android): fecha cadastro e exige login
+# nos endpoints de consulta (bancos/modelos/presets/estimativa/legendas),
+# para a URL temporária não virar serviço aberto consumindo CPU/chaves.
+PUBLIC_TUNNEL = os.getenv("BEYOND_PUBLIC_TUNNEL", "") == "1"
+DISABLE_REGISTER = PUBLIC_TUNNEL or os.getenv("BEYOND_DISABLE_REGISTER", "") == "1"
+
+def public_tunnel() -> bool:
+    return PUBLIC_TUNNEL or os.getenv("BEYOND_PUBLIC_TUNNEL", "") == "1"
+
+def disable_register() -> bool:
+    return public_tunnel() or os.getenv("BEYOND_DISABLE_REGISTER", "") == "1"

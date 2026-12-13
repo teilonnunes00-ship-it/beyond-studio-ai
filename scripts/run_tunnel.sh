@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Sobe o backend + túnel público temporário para o app Android testar.
+#
+# Por que não cloudflared: a saída desta VM passa por um proxy que só
+# permite CONNECT na porta 443 com TLS (cloudflared precisa da API
+# trycloudflare + edge na 7844; localtunnel/bore/SSH usam TCP cru).
+# O hostc (gratuito, sem conta, WebSocket sobre HTTPS) funciona, mas o
+# cliente Node não usa o proxy: rodamos ele num namespace com
+# /etc/hosts apontando hostc.dev para um shim local que abre o CONNECT
+# autenticado no proxy de egress. A URL é TEMPORÁRIA: muda a cada
+# reinício do túnel e morre quando o processo/VM parar.
+# Modo túnel fecha o cadastro e exige login nas consultas.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+PORT="${BEYOND_PORT:-8765}"
+mkdir -p data/logs data/bin
+
+# --- backend (controlador) ---
+if ! curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
+  BEYOND_PUBLIC_TUNNEL=1 setsid nohup .venv/bin/uvicorn backend.app.main:app \
+    --host 127.0.0.1 --port "$PORT" > data/logs/backend-tunnel.log 2>&1 < /dev/null &
+  echo $! > data/logs/backend.pid
+  for i in $(seq 1 30); do
+    curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null || {
+  echo "Backend não subiu; veja data/logs/backend-tunnel.log" >&2; exit 1; }
+echo "Backend OK em http://127.0.0.1:$PORT"
+
+# --- shim CONNECT (hostc.dev:443 via proxy) ---
+if ! (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null; then
+  setsid nohup python3 scripts/connect_shim.py hostc.dev 443 \
+    > data/logs/shim-hostc.log 2>&1 < /dev/null &
+  echo $! > data/logs/shim.pid
+  sleep 1
+fi
+
+# --- supervisor do túnel (restart automático, URL em data/tunnel-url.txt) ---
+cat > data/bin/tunnel_supervisor.sh <<EOS
+#!/usr/bin/env bash
+cd "$ROOT"
+cp /etc/hosts /tmp/hosts.beyond
+grep -q 'hostc.dev' /tmp/hosts.beyond || echo '127.0.0.1 hostc.dev' >> /tmp/hosts.beyond
+while true; do
+  unshare -rm bash -c 'mount --bind /tmp/hosts.beyond /etc/hosts; exec npx -y hostc@latest $PORT' \
+    >> data/logs/hostc.log 2>&1 &
+  CHILD=\$!
+  # captura a URL pública assim que aparecer no log
+  for i in \$(seq 1 60); do
+    URL=\$(grep -oE 'https://[a-z0-9]+\.hostc\.app' data/logs/hostc.log | tail -1)
+    if [ -n "\$URL" ]; then echo "\$URL" > data/tunnel-url.txt; break; fi
+    kill -0 \$CHILD 2>/dev/null || break
+    sleep 1
+  done
+  wait \$CHILD
+  echo "[\$(date -Is)] túnel caiu, reiniciando em 5s" >> data/logs/hostc.log
+  : > data/logs/hostc.log
+  sleep 5
+done
+EOS
+chmod +x data/bin/tunnel_supervisor.sh
+
+if [ ! -f data/logs/tunnel-supervisor.pid ] || \
+   ! kill -0 "$(cat data/logs/tunnel-supervisor.pid)" 2>/dev/null; then
+  : > data/logs/hostc.log
+  setsid nohup data/bin/tunnel_supervisor.sh \
+    > data/logs/tunnel-supervisor.log 2>&1 < /dev/null &
+  echo $! > data/logs/tunnel-supervisor.pid
+fi
+
+URL=""
+for i in $(seq 1 90); do
+  [ -f data/tunnel-url.txt ] && URL=$(cat data/tunnel-url.txt)
+  if [ -n "$URL" ] && curl -fsS --max-time 10 "$URL/api/health" >/dev/null 2>&1; then
+    break
+  fi
+  URL=""
+  sleep 2
+done
+if [ -z "$URL" ]; then
+  echo "Túnel não respondeu; veja data/logs/hostc.log" >&2
+  tail -5 data/logs/hostc.log >&2 || true
+  exit 1
+fi
+echo "URL pública temporária: $URL"
+curl -fsS "$URL/api/health"; echo

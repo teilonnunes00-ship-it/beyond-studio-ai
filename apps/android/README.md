@@ -48,3 +48,22 @@ versionada nem incluída no zip do projeto (assim como `build/` e o APK).
   com silêncio nas cenas.
 - Velocidade de renderização depende do processador; vídeos de 60s levam
   proporcionalmente mais. Sem internet, usa fundos gerados localmente.
+
+## v2 — Estúdio conectado + GPU (versionCode 2)
+
+Botão **"Estúdio conectado"** na tela inicial abre o app completo:
+conexão com o servidor (URL do túnel temporário pré-preenchida, login
+salvo), cartão **GPU RunPod** (ligar/desligar RTX 4090 Community
+US$ 0,35/h com cronômetro, custo estimado, saldo e colar chave),
+nova produção (estilo/formato/duração/qualidade/motor/legenda/título/
+CTA/personagem + estimativa de custo), produções com progresso % e
+diário dos agentes, player/download/galeria/compartilhar, editor de
+timeline (trocar cena por vídeo de banco com recorte e desfazer),
+legendas animadas (6 modelos) e textos na tela editáveis, bancos
+livres (Pixabay/NASA/Wikimedia/Archive/Openverse) e modelos por etapa.
+
+Com a GPU pronta o app troca automaticamente para a URL do Pod
+(versão forte, `https://{podId}-8000.proxy.runpod.net`); o botão
+DESLIGAR GPU fica na tela inicial. Arquitetura e deploy do Pod:
+`docs/GPU_POD.md`. Servidor+túnel: `scripts/run_tunnel.sh`
+(URL temporária em `data/tunnel-url.txt`).

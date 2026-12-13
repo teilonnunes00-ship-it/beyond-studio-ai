@@ -119,8 +119,7 @@ class TestRunPod(unittest.TestCase):
         r = runpod_client.stop_pod("pod123", "chave-teste", http=http)
         self.assertTrue(r["ok"])
         url, body, headers = http.calls[0]
-        self.assertIn("/v2/pods/pod123/action", url)
-        self.assertEqual(body, {"action": "stop"})
+        self.assertIn("rest.runpod.io/v1/pods/pod123/stop", url)
         self.assertEqual(headers["Authorization"], "Bearer chave-teste")
 
     def test_graphql_fallback(self):
