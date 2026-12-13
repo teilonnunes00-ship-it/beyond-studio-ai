@@ -8,7 +8,7 @@ import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import agents, config, db, subtitles
-from .engines import ENGINES
+from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
 from .models_catalog import VIDEO_FALLBACK_CHAIN
@@ -208,8 +208,49 @@ def assemble(pid, prod):
     scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
     workdir = config.STORAGE_DIR / pid
     workdir.mkdir(parents=True, exist_ok=True)
+    # Normaliza cada cena para a duração alvo e garante áudio: clipes de
+    # difusão (Wan) vêm mudos e curtos (~2s p/ cena de 6s) — sem isto o
+    # final saía sem narração/trilha e com 1/3 da duração (visto 13 dez).
+    import re as _re
+    text_all = " ".join((s.get("narration") or "") for s in scenes).lower()
+    english = len(_re.findall(r"\b(the|and|you|earth|sun|minutes|would)\b",
+                              text_all)) >= 5
+    normalized = []
+    for s in scenes:
+        dur = float(s["duration_seconds"])
+        src = Path(s["clip_path"])
+        probe = subprocess.run(
+            [config.FFPROBE, "-v", "quiet", "-print_format", "json",
+             "-show_format", "-show_streams", str(src)],
+            capture_output=True, text=True)
+        info = json.loads(probe.stdout) if probe.returncode == 0 else {}
+        clip_dur = float(info.get("format", {}).get("duration", dur) or dur)
+        has_audio = any(st.get("codec_type") == "audio"
+                        for st in info.get("streams", []))
+        out = workdir / f"scene_{s['idx']:03d}_norm.mp4"
+        factor = max(0.25, dur / max(0.1, clip_dur))
+        vf = f"setpts={factor:.4f}*PTS,fps=24,format=yuv420p"
+        cmd = [config.FFMPEG, "-y", "-i", str(src)]
+        if has_audio:
+            cmd += ["-vf", vf, "-af", f"apad,atrim=0:{dur}",
+                    "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
+        else:
+            scene_audio = dict(s)
+            scene_audio["voice"] = "en_us_michael" if english else "narrador_ptbr"
+            scene_audio["music_mood"] = "contemplativo"
+            audio, _voice = make_audio(
+                scene_audio, dur, workdir / f"scene_{s['idx']:03d}_audio.wav")
+            cmd += ["-i", str(audio), "-vf", vf, "-map", "0:v", "-map", "1:a",
+                    "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"Normalização da cena {s['idx']+1} falhou: "
+                               f"{r.stderr[-500:]}")
+        normalized.append(out)
     list_file = workdir / "concat.txt"
-    list_file.write_text("".join(f"file '{Path(s['clip_path']).resolve()}'\n" for s in scenes))
+    list_file.write_text("".join(f"file '{p.resolve()}'\n" for p in normalized))
     base = workdir / "final_base.mp4"
     r = subprocess.run([config.FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",

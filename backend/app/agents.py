@@ -73,13 +73,40 @@ def roteirista(idea, script, duration_seconds, characters, style):
         chunks = _split_script(script, target)
         scenes = []
         for i, chunk in enumerate(chunks):
-            location = next((loc for loc in LOCATIONS
-                             if loc.split()[0].lower() in chunk.lower()),
-                            LOCATIONS[i % len(LOCATIONS)])
+            low = chunk.lower()
+            # Documentário espacial: visual a partir do conteúdo da fala,
+            # sem personagem genérico nem locação urbana.
+            if any(k in low for k in ("sun", "earth", "orbit", "sky goes dark",
+                                      "oceans freeze", "sunrise", "volcanic",
+                                      "gravity", "void", "freezing")):
+                if "volcanic" in low or "underwater" in low:
+                    visual = ("deep ocean floor near glowing volcanic vents, "
+                              "small resilient sea life in darkness, cinematic")
+                elif "freeze" in low or "freezing" in low:
+                    visual = ("planet Earth from space slowly freezing over, "
+                              "ice spreading across oceans, dark starfield")
+                elif "dark" in low or "void" in low or "straight line" in low:
+                    visual = ("Earth in total darkness shooting in a straight "
+                              "line away into deep space, stars, cinematic")
+                elif "sunrise" in low or "history" in low:
+                    visual = ("golden sunrise over Earth horizon seen from "
+                              "space, thin atmosphere glowing, cinematic")
+                elif "orbit" in low or "gravity" in low:
+                    visual = ("Earth orbiting the Sun seen from deep space, "
+                              "curved orbital path of light, cinematic")
+                else:
+                    visual = ("the Sun and Earth in space, bright sunlight "
+                              "crossing the void toward blue Earth, cinematic")
+                location, action = "outer space", visual
+            else:
+                location = next((loc for loc in LOCATIONS
+                                 if loc.split()[0].lower() in low),
+                                LOCATIONS[i % len(LOCATIONS)])
+                action = chunk
             scenes.append({
                 "title": f"Cena {i+1}",
                 "location": location,
-                "action": chunk,
+                "action": action,
                 "narration": chunk,
                 "dialogue": "",
             })
@@ -177,8 +204,9 @@ def produtor_visual(scenes, characters, art):
     bibles = " | ".join(character_bible(c) for c in characters)
     base_seed = characters[0]["seed"] if characters and characters[0].get("seed") else 42
     for s in scenes:
+        cast = "" if s['location'] == "outer space" else f"{bibles}. "
         s["prompt"] = (
-            f"{art['style_prompt']}. {bibles}. Location: {s['location']}. "
+            f"{art['style_prompt']}. {cast}Location: {s['location']}. "
             f"Action: {s['action']}. Camera: {s['camera']}. "
             f"Palette: {art['palette']}. {art['grade']}. "
             f"Aspect ratio {art['aspect']}, consistent character identity, "
@@ -190,8 +218,15 @@ def produtor_visual(scenes, characters, art):
 # 6. Diretor de áudio --------------------------------------------------------
 def diretor_de_audio(scenes, characters):
     voices = {c["name"]: (c.get("voice") or "narrador_ptbr") for c in characters}
+    # Narração em inglês (ex.: Beyond Curious) usa voz en-US do Kokoro.
+    text = " ".join((s.get("narration") or "") for s in scenes).lower()
+    en_hits = len(re.findall(r"\b(the|and|you|earth|sun|minutes|would|with)\b", text))
+    pt_hits = len(re.findall(r"\b(o|a|de|que|você|terra|sol|minutos|com)\b", text))
+    english = en_hits > pt_hits and en_hits >= 5
     for i, s in enumerate(scenes):
-        s["voice"] = voices.get(s["character_names"][0], "narrador_ptbr") if s["character_names"] else "narrador_ptbr"
+        s["voice"] = "en_us_michael" if english else (
+            voices.get(s["character_names"][0], "narrador_ptbr")
+            if s["character_names"] else "narrador_ptbr")
         s["music_mood"] = ["contemplativo", "tenso", "esperançoso", "melancólico"][i % 4]
     return {"voices": voices, "music": "trilha ambiente gerada localmente (MVP); "
             "substituível por MusicGen/ACE-Step no worker GPU",

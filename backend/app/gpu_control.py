@@ -884,8 +884,18 @@ def _aux_install(pod_id):
                                              "beyond-4ee7fb"),
             "PIXABAY_API_KEY": env.get("PIXABAY_API_KEY", ""),
             "RUNPOD_API_KEY": key, "RUNPOD_POD_ID": pod_id,
-            "RUNPOD_AUTO_STOP": "1",
+            # Auto-stop desligado no Pod: ele disparava ao fim da fila
+            # durante a própria instalação/retomada e derrubava o Pod
+            # antes do auxiliar declarar "pronta" (visto 13 dez). Quem
+            # desliga é o usuário no app (1 toque) / controlador.
+            "RUNPOD_AUTO_STOP": "0",
             "COMFYUI_URL": "http://127.0.0.1:8188",
+            "TTS_COMMAND": ("/workspace/beyond-studio-ai/.venv/bin/python "
+                            "/workspace/beyond-studio-ai/scripts/tts_kokoro.py "
+                            "{text_file} {out_file} {voice} {duration}"),
+            "MUSIC_COMMAND": ("/workspace/beyond-studio-ai/.venv/bin/python "
+                              "/workspace/beyond-studio-ai/scripts/music_stock.py "
+                              "{mood} {duration} {out_file}"),
             "BEYOND_PUBLIC_TUNNEL": "1"}
         lines = "\n".join(f"{k}={v}" for k, v in pod_env.items() if v)
         _exec(None, key, pod_id,

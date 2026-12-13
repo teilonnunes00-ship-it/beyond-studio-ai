@@ -19,10 +19,11 @@ echo "== GPU =="
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 
 echo "== ffmpeg (editor monta o vídeo final; estático no volume) =="
-if [ ! -x /workspace/bin/ffmpeg ]; then
+if [ ! -x /workspace/bin/ffmpeg ] || [ ! -x /workspace/bin/ffprobe ]; then
   mkdir -p /workspace/bin
   curl -fsSL https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
-    | tar -xJ -C /tmp && cp /tmp/ffmpeg-*-amd64-static/ffmpeg /workspace/bin/ \
+    | tar -xJ -C /tmp && cp /tmp/ffmpeg-*-amd64-static/ffmpeg \
+      /tmp/ffmpeg-*-amd64-static/ffprobe /workspace/bin/ \
     || { apt-get update -qq && apt-get install -y -qq ffmpeg; }
 fi
 export PATH="/workspace/bin:$PATH"
@@ -31,6 +32,13 @@ echo "== Backend Beyond (venv + dependências) =="
 python3 -m venv .venv 2>/dev/null || true
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
+
+echo "== Voz Kokoro (narração pt-BR/en-US) =="
+mkdir -p models
+[ -f models/kokoro-v1.0.onnx ] || curl -fsSL -o models/kokoro-v1.0.onnx \
+  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+[ -f models/voices-v1.0.bin ] || curl -fsSL -o models/voices-v1.0.bin \
+  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
 
 echo "== ComfyUI =="
 if [ ! -d /workspace/ComfyUI ]; then

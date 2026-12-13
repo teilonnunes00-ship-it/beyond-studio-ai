@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VOICE_MAP = [("feminin", "pf_dora"), ("lia", "pf_dora"), ("dora", "pf_dora"),
+VOICE_MAP = [("michael", "am_michael"), ("en_us", "am_michael"),
+             ("en-us", "am_michael"), ("english", "am_michael"),
+             ("feminin", "pf_dora"), ("lia", "pf_dora"), ("dora", "pf_dora"),
              ("brasa", "pm_santa"), ("grave", "pm_santa"), ("santa", "pm_santa")]
 
 def main():
@@ -23,7 +25,8 @@ def main():
     import soundfile as sf
     kokoro = Kokoro(str(ROOT / "models" / "kokoro-v1.0.onnx"),
                     str(ROOT / "models" / "voices-v1.0.bin"))
-    samples, sr = kokoro.create(text, voice=kokoro_voice, speed=speed, lang="pt-br")
+    lang = "en-us" if kokoro_voice.startswith(("am_", "af_")) else "pt-br"
+    samples, sr = kokoro.create(text, voice=kokoro_voice, speed=speed, lang=lang)
     sf.write(out_file, samples, sr)
 
 if __name__ == "__main__":

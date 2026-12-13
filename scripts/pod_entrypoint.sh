@@ -22,6 +22,9 @@ fi
 export COMFYUI_URL="${COMFYUI_URL:-http://127.0.0.1:8188}"
 export BEYOND_PUBLIC_TUNNEL=1
 # auto-stop ao fim da fila (precisa RUNPOD_API_KEY/POD_ID no .env do Pod)
-export RUNPOD_AUTO_STOP="${RUNPOD_AUTO_STOP:-1}"
+# Auto-stop desligado por padrão: disparava ao fim da fila e derrubava
+# o Pod antes de baixar o vídeo / durante a retomada (13 dez). Quem
+# desliga é o usuário no app ou o controlador.
+export RUNPOD_AUTO_STOP="${RUNPOD_AUTO_STOP:-0}"
 echo "Backend Beyond (versão forte) na porta 8000 — GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo '?')"
 exec .venv/bin/uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
