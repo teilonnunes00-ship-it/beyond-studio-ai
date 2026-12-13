@@ -556,7 +556,24 @@ def _activate(http, entry, pod_id, price, detail):
             "price_usd_hour": price, "detail": detail}
 
 
-def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
+def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30,
+                    rounds=3, round_sleep_s=240):
+    for round_no in range(rounds if http is None else 1):
+        result = _chain_round(http, primary_attempts_left, sleep_s)
+        if result.get("ok") or http is not None:
+            return result
+        if round_no < rounds - 1:
+            _set_stage("starting",
+                       "Community sem GPU livre agora em toda a cadeia; "
+                       f"nova rodada em {round_sleep_s // 60} min "
+                       f"({round_no + 2}/{rounds}). Nada cobrando "
+                       "enquanto não ligar.", 15)
+            time.sleep(round_sleep_s)
+            primary_attempts_left = 1
+    return result
+
+
+def _chain_round(http=None, primary_attempts_left=2, sleep_s=30):
     """4090 sem GPU livre -> tenta de novo curto -> reservas em ordem.
     Para na primeira que ligar; nunca dois Pods ligados ao mesmo tempo
     (a cadeia só avança com o elo anterior recusado/desligado)."""
