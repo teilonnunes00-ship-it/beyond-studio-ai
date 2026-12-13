@@ -4,138 +4,258 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BEYOND STUDIO AI — da ideia ao filme</title>
+<meta name="description" content="Transforme uma ideia em uma produção audiovisual completa: roteiro, cenas consistentes, áudio, montagem e MP4.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header>
-  <div class="logo">BEYOND<span>STUDIO AI</span></div>
-  <div id="engineStatus" class="pill">verificando motores…</div>
-  <button id="logoutBtn" class="ghost hidden">Sair</button>
-</header>
 
-<main>
-  <section id="authView" class="card narrow">
-    <h1>Transforme uma ideia em produção audiovisual completa.</h1>
-    <p class="muted">Roteiro, direção, personagens consistentes, clipes, áudio, montagem e MP4 — num fluxo só.</p>
-    <label>Nome <input id="authName" autocomplete="name"></label>
-    <label>E-mail <input id="authEmail" type="email" autocomplete="email"></label>
-    <label>Senha <input id="authPassword" type="password" autocomplete="current-password"></label>
-    <div class="row">
-      <button id="loginBtn" class="primary">Entrar</button>
-      <button id="registerBtn" class="ghost">Criar conta</button>
+<!-- ============ LOGIN / CADASTRO ============ -->
+<section id="authView" class="auth">
+  <div class="auth-glow" aria-hidden="true"></div>
+  <div class="auth-grid">
+    <div class="auth-copy">
+      <div class="logo big">BEYOND<span>STUDIO&nbsp;AI</span></div>
+      <h1>Transforme uma ideia em uma <em>produção audiovisual completa</em>.</h1>
+      <p class="lead">Roteiro, direção, personagens que continuam os mesmos em todas as cenas,
+        áudio, montagem e MP4 — um estúdio inteiro de agentes trabalhando pela sua história.</p>
+      <div class="auth-stats" role="list">
+        <div role="listitem"><strong>5–30 min</strong><span>vídeos longos, cena a cena</span></div>
+        <div role="listitem"><strong>8 agentes</strong><span>roteiro à qualidade final</span></div>
+        <div role="listitem"><strong>20 modelos</strong><span>abertos, um complementando o outro</span></div>
+      </div>
+      <ol class="pipeline" aria-label="Pipeline de produção">
+        <li>Ideia</li><li>Roteiro</li><li>Cenas</li><li>Áudio</li><li>Montagem</li><li class="final">MP4</li>
+      </ol>
+      <p class="auth-note">Sem GPU nesta máquina, o motor local gera um previz animado honesto
+        (storyboard com câmera, voz, música e legendas). Com um worker GPU, o mesmo projeto
+        roda em difusão real via ComfyUI + Wan 2.2.</p>
     </div>
-    <p id="authMsg" class="msg"></p>
-  </section>
 
-  <section id="appView" class="hidden">
-    <div class="grid">
-      <form id="createForm" class="card">
-        <h2>Nova produção</h2>
-        <label>Título <input id="title" required placeholder="Fogo no Peito — Episódio 1"></label>
-        <label>Ideia <textarea id="idea" required rows="3"
-          placeholder="Um ariano descobre que o espírito de fogo no ombro dele esconde um segredo…"></textarea></label>
-        <label>Roteiro (opcional) <textarea id="script" rows="4"
-          placeholder="Cole um roteiro ou deixe vazio para o Roteirista criar a partir da ideia."></textarea></label>
-        <div class="row">
-          <label>Estilo
-            <select id="style">
-              <option value="cinematografico">Cinematográfico</option>
-              <option value="live_action">Live action realista</option>
-              <option value="animacao_2d">Animação 2D</option>
-              <option value="animacao_3d">Animação 3D</option>
-              <option value="documentario">Documentário</option>
-              <option value="serie">Série / novela</option>
-              <option value="educativo">Educativo</option>
-            </select></label>
-          <label>Formato
-            <select id="aspect">
-              <option>16:9</option><option>9:16</option><option>1:1</option>
-            </select></label>
-          <label>Duração
-            <select id="duration">
-              <option value="0.5">Teste — 30s</option>
-              <option value="5" selected>5 minutos</option>
-              <option value="10">10 minutos</option>
-              <option value="15">15 minutos</option>
-              <option value="20">20 minutos</option>
-              <option value="30">30 minutos</option>
-            </select></label>
-          <label>Motor
-            <select id="engine">
-              <option value="auto">Automático (melhor disponível)</option>
-              <option value="local_preview">Previz local (sem GPU)</option>
-              <option value="comfyui_wan">ComfyUI + Wan 2.2 (GPU)</option>
-              <option value="comfyui_ltx">ComfyUI + LTX-2.x (GPU)</option>
-              <option value="comfyui_cogvideox">ComfyUI + CogVideoX-2B (rascunho)</option>
-              <option value="comfyui_skyreels">ComfyUI + SkyReels-V2 (GPU)</option>
-              <option value="comfyui_hunyuan">ComfyUI + HunyuanVideo 1.5 (GPU)</option>
-            </select></label>
-        </div>
-        <fieldset>
-          <legend>Personagem principal (memória de continuidade)</legend>
-          <div class="row">
-            <label>Nome <input id="charName" placeholder="Caio"></label>
-            <label>Idade visual <input id="charAge" placeholder="23 anos"></label>
+    <form id="authForm" class="card auth-card" novalidate>
+      <div class="auth-tabs" role="tablist" aria-label="Entrar ou criar conta">
+        <button type="button" id="tabLogin" class="auth-tab active" role="tab" aria-selected="true">Entrar</button>
+        <button type="button" id="tabRegister" class="auth-tab" role="tab" aria-selected="false">Criar conta</button>
+      </div>
+      <div id="authNameWrap" class="field hidden">
+        <label for="authName">Seu nome</label>
+        <input id="authName" autocomplete="name" placeholder="Teilon">
+      </div>
+      <div class="field">
+        <label for="authEmail">E-mail</label>
+        <input id="authEmail" type="email" autocomplete="email" required placeholder="voce@exemplo.com">
+      </div>
+      <div class="field">
+        <label for="authPassword">Senha</label>
+        <input id="authPassword" type="password" autocomplete="current-password" required minlength="6" placeholder="mínimo 6 caracteres">
+      </div>
+      <button id="authSubmit" class="btn primary big" type="submit">Entrar no estúdio</button>
+      <p id="authMsg" class="msg" role="alert"></p>
+      <p class="muted small center">Suas produções ficam salvas na sua conta, com histórico e retomada.</p>
+    </form>
+  </div>
+</section>
+
+<!-- ============ APP ============ -->
+<div id="appView" class="app hidden">
+  <aside class="sidebar">
+    <div class="logo">BEYOND<span>STUDIO&nbsp;AI</span></div>
+    <nav class="nav" aria-label="Navegação principal">
+      <button type="button" class="nav-item active" data-view="studio">
+        <span class="nav-ico" aria-hidden="true">◆</span> Estúdio</button>
+      <button type="button" class="nav-item" data-view="productions">
+        <span class="nav-ico" aria-hidden="true">▦</span> Produções
+        <span id="navProdCount" class="nav-count">0</span></button>
+      <button type="button" class="nav-item" data-view="models">
+        <span class="nav-ico" aria-hidden="true">⬢</span> Modelos
+        <span id="navModelCount" class="nav-count">–</span></button>
+      <button type="button" class="nav-item" data-view="stock">
+        <span class="nav-ico" aria-hidden="true">▤</span> Bancos livres</button>
+    </nav>
+    <div class="card engine-card">
+      <h3>Motores</h3>
+      <div id="engineList" class="engine-list"><p class="muted small">verificando…</p></div>
+      <p id="engineMeta" class="muted small"></p>
+    </div>
+    <div class="user-box">
+      <div class="avatar" id="userAvatar" aria-hidden="true">B</div>
+      <div class="user-info">
+        <strong id="userName">—</strong>
+        <span id="userEmail" class="muted small"></span>
+      </div>
+      <button type="button" id="logoutBtn" class="btn ghost small-btn">Sair</button>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ===== ESTÚDIO ===== -->
+    <section id="view-studio" class="view">
+      <header class="view-head">
+        <h2>Estúdio</h2>
+        <p class="muted">Descreva a ideia, escolha o visual e os personagens. A equipe de 8 agentes
+          roteiriza, divide em cenas de ~6s, gera, monta e entrega o MP4.</p>
+      </header>
+
+      <div class="presets" aria-label="Comece de um preset">
+        <h3 class="section-title">Comece de um preset</h3>
+        <div id="presetGrid" class="preset-grid"></div>
+      </div>
+
+      <form id="createForm" class="card form-card" novalidate>
+        <fieldset class="step">
+          <legend><span class="step-num">1</span> História</legend>
+          <div class="field">
+            <label for="title">Título da produção</label>
+            <input id="title" required placeholder="Fogo no Peito — Episódio 1: A Mensagem">
           </div>
-          <label>Aparência <input id="charAppearance" placeholder="brasileiro, cabelo cacheado curto, argola na orelha"></label>
-          <label>Figurino fixo <input id="charWardrobe" placeholder="moletom bordô, colar de crânio de carneiro"></label>
-          <div class="row">
-            <label>Personalidade <input id="charPersonality" placeholder="impulsivo, leal, coração quente"></label>
-            <label>Voz <input id="charVoice" placeholder="masculina_jovem_ptbr"></label>
+          <div class="field">
+            <label for="idea">Ideia</label>
+            <textarea id="idea" required rows="3"
+              placeholder="Um ariano descobre que o espírito de fogo no ombro dele esconde um segredo…"></textarea>
+          </div>
+          <details class="script-details">
+            <summary>Já tenho roteiro (opcional)</summary>
+            <div class="field">
+              <label for="script">Roteiro — uma linha por cena funciona bem</label>
+              <textarea id="script" rows="5"
+                placeholder="Cole o roteiro ou deixe vazio para o agente Roteirista criar a partir da ideia."></textarea>
+            </div>
+          </details>
+        </fieldset>
+
+        <fieldset class="step">
+          <legend><span class="step-num">2</span> Estilo visual</legend>
+          <div id="styleGrid" class="style-grid" role="radiogroup" aria-label="Estilo visual"></div>
+        </fieldset>
+
+        <fieldset class="step">
+          <legend><span class="step-num">3</span> Formato, duração e motor</legend>
+          <div class="format-row">
+            <div>
+              <span class="field-label" id="aspectLabel">Formato</span>
+              <div id="aspectGrid" class="aspect-grid" role="radiogroup" aria-labelledby="aspectLabel"></div>
+            </div>
+            <div class="duration-box">
+              <label for="durationRange">Duração: <strong id="durationLabel">5 minutos</strong></label>
+              <input id="durationRange" type="range" min="0" max="6" step="1" value="1"
+                     aria-describedby="durationEstimate">
+              <div class="duration-scale" aria-hidden="true">
+                <span>30s</span><span>5</span><span>10</span><span>15</span><span>20</span><span>25</span><span>30 min</span>
+              </div>
+              <p id="durationEstimate" class="muted small"></p>
+            </div>
+            <div class="field engine-field">
+              <label for="engine">Motor de vídeo</label>
+              <select id="engine">
+                <option value="auto" selected>Automático (melhor disponível)</option>
+                <option value="local_preview">Previz local (sem GPU)</option>
+                <option value="comfyui_wan">ComfyUI + Wan 2.2 (GPU)</option>
+                <option value="comfyui_ltx">ComfyUI + LTX-2.x (GPU)</option>
+                <option value="comfyui_cogvideox">ComfyUI + CogVideoX-2B (rascunho GPU)</option>
+                <option value="comfyui_skyreels">ComfyUI + SkyReels-V2 (GPU)</option>
+                <option value="comfyui_hunyuan">ComfyUI + HunyuanVideo 1.5 (GPU)</option>
+              </select>
+              <p id="engineHint" class="muted small"></p>
+            </div>
           </div>
         </fieldset>
-        <button class="primary big" type="submit">🎬 Gerar vídeo</button>
-        <p class="muted small">O vídeo longo é dividido em sequências e cenas de ~6s, geradas uma a uma
-        com a mesma ficha de personagem, e montadas automaticamente. Cena defeituosa pode ser regenerada sozinha.</p>
+
+        <fieldset class="step">
+          <legend><span class="step-num">4</span> Personagens <span class="muted small">(memória de continuidade)</span></legend>
+          <p class="muted small">A ficha acompanha o personagem em todas as cenas e episódios:
+            aparência, cabelo, figurino, personalidade, voz e cor de identidade.</p>
+          <div id="charactersList"></div>
+          <button type="button" id="addCharBtn" class="btn ghost">+ Adicionar personagem</button>
+        </fieldset>
+
+        <button id="generateBtn" class="btn primary huge" type="submit">Gerar vídeo</button>
+        <p class="muted small center">O vídeo longo nunca é gerado de uma vez: são sequências e cenas
+          geradas uma a uma e montadas automaticamente. Cena defeituosa pode ser regenerada sozinha,
+          e o trabalho interrompido retoma de onde parou.</p>
       </form>
-
-      <div>
-        <div class="card">
-          <h2>Minhas produções</h2>
-          <div id="productionList" class="list"></div>
-        </div>
-        <div class="card" style="margin-top:20px">
-          <h2>Modelos gratuitos da equipe</h2>
-          <p class="muted small">Cada etapa usa um modelo aberto diferente, um complementando o outro.
-          Verde = ligado nesta máquina; cinza = aguardando setup (workflow/comando).</p>
-          <div id="modelList" class="list"></div>
-        </div>
-        <div class="card" style="margin-top:20px">
-          <h2>Bancos gratuitos</h2>
-          <p class="muted small">Imagem, vídeo e áudio livres (Openverse/Wikimedia; Pexels/Pixabay com sua chave).
-          Confira a licença e credite o autor ao publicar.</p>
-          <div class="row">
-            <input id="stockQuery" placeholder="fire city night" style="flex:2">
-            <select id="stockType" style="flex:1">
-              <option value="image">Imagem</option><option value="video">Vídeo</option>
-              <option value="audio">Áudio/música</option>
-            </select>
-            <button id="stockBtn" class="primary" type="button">Buscar</button>
-          </div>
-          <div id="stockResults" class="scenes" style="margin-top:14px"></div>
-        </div>
-      </div>
-    </div>
-
-    <section id="detail" class="card hidden">
-      <h2 id="detailTitle"></h2>
-      <div class="progress"><div id="progressBar"></div></div>
-      <p id="detailStage" class="muted"></p>
-      <video id="player" controls class="hidden"></video>
-      <div class="row">
-        <button id="downloadBtn" class="primary hidden">⬇ Baixar MP4</button>
-        <button id="srtBtn" class="ghost hidden">Legendas .srt</button>
-        <button id="retryBtn" class="ghost hidden">Retomar / tentar de novo</button>
-      </div>
-      <div id="qc" class="qc"></div>
-      <h3>Cenas</h3>
-      <div id="sceneGrid" class="scenes"></div>
-      <h3>Diário dos agentes</h3>
-      <ul id="events" class="events"></ul>
     </section>
-  </section>
-</main>
-<footer>BEYOND STUDIO AI · MVP 0.1 · motor local = previz animado; live action via ComfyUI + Wan 2.2 em GPU</footer>
+
+    <!-- ===== PRODUÇÕES ===== -->
+    <section id="view-productions" class="view hidden">
+      <header class="view-head">
+        <h2>Produções</h2>
+        <p class="muted">Histórico completo, progresso ao vivo e regeneração por cena.</p>
+      </header>
+      <div class="stats-row">
+        <div class="card stat"><strong id="statTotal">0</strong><span>produções</span></div>
+        <div class="card stat"><strong id="statDone">0</strong><span>prontas</span></div>
+        <div class="card stat"><strong id="statRunning">0</strong><span>gerando agora</span></div>
+        <div class="card stat"><strong id="statMinutes">0</strong><span>minutos gerados</span></div>
+      </div>
+      <div id="productionList" class="production-list" aria-live="polite"></div>
+
+      <section id="detail" class="card detail hidden" aria-label="Detalhe da produção">
+        <div class="detail-head">
+          <div>
+            <h3 id="detailTitle"></h3>
+            <p id="detailMeta" class="muted small"></p>
+          </div>
+          <span id="detailBadge" class="badge"></span>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Progresso da produção"
+             aria-valuemin="0" aria-valuemax="100" id="progressWrap">
+          <div id="progressBar"></div>
+        </div>
+        <p id="detailStage" class="muted"></p>
+        <video id="player" controls playsinline class="hidden"></video>
+        <div class="row wrap">
+          <button type="button" id="downloadBtn" class="btn primary hidden">Baixar MP4</button>
+          <button type="button" id="srtBtn" class="btn ghost hidden">Legendas .srt</button>
+          <button type="button" id="retryBtn" class="btn ghost hidden">Retomar / tentar de novo</button>
+        </div>
+        <p id="qc" class="qc muted small"></p>
+        <h4>Cenas</h4>
+        <div id="sceneGrid" class="scene-grid"></div>
+        <h4>Diário dos agentes</h4>
+        <ul id="events" class="events"></ul>
+      </section>
+    </section>
+
+    <!-- ===== MODELOS ===== -->
+    <section id="view-models" class="view hidden">
+      <header class="view-head">
+        <h2>Modelos da equipe</h2>
+        <p class="muted">Modelos gratuitos/abertos por etapa do pipeline, um complementando o outro.
+          A disponibilidade é real: só aparece “ligado” o que está configurado nesta máquina.</p>
+        <p id="modelsSummary" class="models-summary"></p>
+      </header>
+      <div id="modelGroups"></div>
+    </section>
+
+    <!-- ===== BANCOS LIVRES ===== -->
+    <section id="view-stock" class="view hidden">
+      <header class="view-head">
+        <h2>Bancos livres</h2>
+        <p class="muted">Imagem, vídeo e áudio com licença livre (Openverse e Wikimedia sem chave;
+          Pexels/Pixabay com a sua chave gratuita). Confira a licença e credite o autor ao publicar.</p>
+      </header>
+      <form id="stockForm" class="card stock-bar">
+        <div class="segmented" role="radiogroup" aria-label="Tipo de mídia">
+          <button type="button" class="seg active" data-type="image" role="radio" aria-checked="true">Imagem</button>
+          <button type="button" class="seg" data-type="video" role="radio" aria-checked="false">Vídeo</button>
+          <button type="button" class="seg" data-type="audio" role="radio" aria-checked="false">Áudio</button>
+        </div>
+        <div class="field grow">
+          <label for="stockQuery" class="sr-only">Buscar nos bancos livres</label>
+          <input id="stockQuery" placeholder="fire city night (termos em inglês rendem mais)">
+        </div>
+        <button type="submit" id="stockBtn" class="btn primary">Buscar</button>
+      </form>
+      <div id="stockChips" class="chips" aria-label="Buscas rápidas"></div>
+      <p id="stockMsg" class="muted" aria-live="polite"></p>
+      <div id="stockResults" class="stock-grid"></div>
+    </section>
+
+  </main>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+
 <script src="app.js"></script>
 </body>
 </html>

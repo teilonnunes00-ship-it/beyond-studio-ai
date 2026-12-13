@@ -7,6 +7,12 @@ memória de personagens, geração cena a cena, montagem automática e exportaç
 
 ## O que já funciona nesta versão (MVP 0.1)
 
+- **Interface web v2** (`frontend/`): visual dark cinematográfico, login/cadastro, sidebar com
+  Estúdio (presets, formulário em 4 passos, personagens dinâmicos), Produções (stats, progresso
+  ao vivo, player, cenas com keyframe e regeneração, diário dos agentes), Modelos (catálogo por
+  etapa com disponibilidade real) e Bancos livres (busca imagem/vídeo/áudio). Sem frameworks nem
+  imagens externas; responsiva para mobile.
+
 - Cadastro/login, projetos, personagens com ficha de continuidade (rosto, cabelo, figurino,
   personalidade, voz, seed fixo, cor de identidade, notas de referência).
 - Criação de produção: ideia ou roteiro, estilo (live action, 2D, 3D, cinematográfico,
