@@ -1,0 +1,17 @@
+[Unit]
+Description=Beyond Studio AI - backend + tunel publico (app Android)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/beyond-studio-ai
+EnvironmentFile=/etc/environment
+Environment=HOME=/home/hatch
+Environment=PATH=/opt/hatch/bin:/opt/hatch-image/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash /home/hatch/workspace/beyond-studio-ai/scripts/tunnel_service.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

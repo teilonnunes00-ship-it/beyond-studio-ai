@@ -11,6 +11,8 @@
 # reinício do túnel e morre quando o processo/VM parar.
 # Modo túnel fecha o cadastro e exige login nas consultas.
 set -uo pipefail
+# npx mora fora do PATH padrão (systemd/boot): garante o caminho
+export PATH="/opt/hatch/bin:/opt/hatch-image/bin:$PATH"
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 PORT="${BEYOND_PORT:-8765}"
@@ -57,14 +59,18 @@ while true; do
   done
   wait \$CHILD
   echo "[\$(date -Is)] túnel caiu, reiniciando em 5s" >> data/logs/hostc.log
-  : > data/logs/hostc.log
+  tail -50 data/logs/hostc.log > data/logs/hostc.log.tmp && mv data/logs/hostc.log.tmp data/logs/hostc.log
   sleep 5
 done
 EOS
 chmod +x data/bin/tunnel_supervisor.sh
 
-if [ ! -f data/logs/tunnel-supervisor.pid ] || \
-   ! kill -0 "$(cat data/logs/tunnel-supervisor.pid)" 2>/dev/null; then
+pid_alive() { # pidfile + cmdline (pid reciclado após reboot não engana)
+  local pid; pid=$(cat "$1" 2>/dev/null) || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "$2"
+}
+if ! pid_alive data/logs/tunnel-supervisor.pid tunnel_supervisor; then
   : > data/logs/hostc.log
   setsid nohup data/bin/tunnel_supervisor.sh \
     > data/logs/tunnel-supervisor.log 2>&1 < /dev/null &
@@ -98,8 +104,7 @@ while true; do
 done
 EOS
 chmod +x data/bin/tunnel_watchdog.sh
-if [ ! -f data/logs/tunnel-watchdog.pid ] || \
-   ! kill -0 "$(cat data/logs/tunnel-watchdog.pid)" 2>/dev/null; then
+if ! pid_alive data/logs/tunnel-watchdog.pid tunnel_watchdog; then
   setsid nohup data/bin/tunnel_watchdog.sh \
     > data/logs/tunnel-watchdog.out 2>&1 < /dev/null &
   echo $! > data/logs/tunnel-watchdog.pid

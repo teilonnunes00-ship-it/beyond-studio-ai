@@ -58,7 +58,7 @@ public class StudioActivity extends Activity {
     // URL temporária do túnel atual (muda a cada reinício do servidor;
     // editável na tela de conexão).
     static final String DEFAULT_CONTROLLER_URL =
-            "https://qmxvqc8zkibrz8nf.hostc.app";
+            "https://w66qx4pjv6m8ipd3.hostc.app";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
