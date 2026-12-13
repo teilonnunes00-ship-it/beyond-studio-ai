@@ -88,7 +88,17 @@ render final no melhor, e nada trava por falta de GPU.
 - **Whisper base CPU int8** (`scripts/whisper_srt.py`) via `WHISPER_COMMAND` — legendas automáticas/QC.
 - **Roteirista Qwen3-1.7B GGUF Q8_0** via llama.cpp (`scripts/start_llm.sh`, porta 8081, `LLM_BASE_URL` no `.env`). Modelo pequeno: se o JSON vier inválido, cai p/ motor local e a origem fica registrada.
 - **Trilha de banco livre** (`scripts/music_stock.py`, Openverse/Freesound CC comercial+modificação) via `MUSIC_COMMAND`, por clima da cena, com atribuição impressa.
-- **Bancos gratuitos** (`backend/app/stock.py`, `GET /api/stock/search?type=image|video|audio&q=...` e painel na interface): Openverse (imagem/áudio CC) e Wikimedia Commons (imagem/vídeo) sem chave; Pexels/Pixabay entram com `PEXELS_API_KEY`/`PIXABAY_API_KEY` gratuitas do usuário. Fundo de cena pode vir do banco (`BEYOND_STOCK_BG=1`), com fallback p/ cenário desenhado.
+- **Bancos gratuitos** (`backend/app/stock.py`, `GET /api/stock/search?type=image|video|audio&q=...`, painel na interface e editor de timeline): busca unificada com resultados intercalados entre fontes, deduplicação e degradação graciosa (fonte fora do ar não derruba a busca). Fundo de cena pode vir do banco (`BEYOND_STOCK_BG=1`), com fallback p/ cenário desenhado.
+
+| Fonte | Vídeo | Imagem | Chave | Licença típica |
+|---|---|---|---|---|
+| Wikimedia Commons | sim | sim | não | livre por arquivo (CC BY/BY-SA/domínio público) |
+| NASA Library | sim | sim | não | domínio público em geral (crédito NASA) |
+| Internet Archive | sim* | sim* | não | só itens PD/CC0/CC BY/CC BY-SA (*filtrado) |
+| Openverse | não | sim (+áudio) | não | CC comercial+modificação |
+| Pexels | sim | sim | gratuita (`PEXELS_API_KEY`) | Pexels License |
+| Pixabay | sim | sim | gratuita (`PIXABAY_API_KEY`) | Pixabay Content License |
+
 - **Ainda aguardando GPU/setup:** Wan/LTX/CogVideoX/SkyReels/Hunyuan/FLUX (workflow ComfyUI), ACE-Step (música gerada; hoje a trilha é de banco), Chatterbox/Qwen3-TTS (clonagem), Real-ESRGAN/RIFE.
 - Modelos locais ficam em `models/` (fora do git/zip): kokoro-v1.0.onnx, voices-v1.0.bin, whisper/, qwen3-1.7b-q8_0.gguf.
 

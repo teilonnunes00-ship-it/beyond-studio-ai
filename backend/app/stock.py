@@ -3,7 +3,14 @@
 Fontes sem chave:
 - Openverse (imagens e áudios Creative Commons; filtramos só licenças que
   permitem uso comercial E modificação — crédito ao autor continua devido).
+  Não tem busca de vídeo utilizável aqui.
 - Wikimedia Commons (imagens e vídeos livres).
+- NASA Image and Video Library (images-api.nasa.gov): imagens e vídeos
+  geralmente em domínio público (uso livre; crédito "NASA" devido e sem
+  sugerir endosso; logotipos/insígnias têm regras próprias).
+- Internet Archive: só itens com licença explícita no metadado que permita
+  uso comercial e modificação (domínio público/CC0/CC BY/CC BY-SA);
+  itens sem licença clara são descartados.
 Com chave gratuita do usuário (opcional): Pexels e Pixabay (vídeo/imagem).
 Tudo que é baixado deve manter crédito/licença registrados — a busca devolve
 creator/license/page para a produção guardar a atribuição.
@@ -162,6 +169,108 @@ def _pixabay(query, limit, media="video"):
                         "page": hit.get("pageURL", "")})
     return out
 
+def _nasa(query, limit, media="image"):
+    """NASA Image and Video Library — sem chave, domínio público em geral."""
+    r = _client.get("https://images-api.nasa.gov/search",
+                    params={"q": query, "media_type": media,
+                            "page_size": limit}, timeout=15)
+    r.raise_for_status()
+    out = []
+    for item in r.json().get("collection", {}).get("items", []):
+        data = (item.get("data") or [{}])[0]
+        thumb = ((item.get("links") or [{}])[0]).get("href", "")
+        nasa_id = data.get("nasa_id", "")
+        page = f"https://images.nasa.gov/details/{nasa_id}" if nasa_id else ""
+        base = {"title": data.get("title") or query, "thumb": thumb,
+                "license": "Domínio público (NASA)",
+                "creator": data.get("center") or "NASA",
+                "source": "NASA", "page": page}
+        if media == "image":
+            if thumb:
+                out.append({**base, "url": thumb, "mime": "image/jpeg"})
+            continue
+        # vídeo: collection.json lista os arquivos; prefere mp4 original
+        try:
+            assets = _client.get(item["href"], timeout=15).json()
+        except Exception:
+            continue
+        mp4s = [a.replace("http://", "https://", 1) for a in assets
+                if isinstance(a, str) and a.lower().endswith(".mp4")]
+        if not mp4s:
+            continue
+        chosen = next((a for a in mp4s if "~orig" in a), mp4s[0])
+        out.append({**base, "url": chosen, "mime": "video/mp4"})
+    return out
+
+_ARCHIVE_OK = ("publicdomain", "licenses/cc0", "licenses/by/",
+               "licenses/by-sa/")
+
+def _archive_license_ok(url: str) -> bool:
+    u = (url or "").lower()
+    if "by-nc" in u or "by-nd" in u:
+        return False
+    return any(k in u for k in _ARCHIVE_OK)
+
+def _archive(query, limit, media="video"):
+    """Internet Archive — só itens com licença explícita comercial+modificação."""
+    mediatype = "movies" if media == "video" else "image"
+    r = _client.get("https://archive.org/advancedsearch.php", params={
+        "q": f"({query}) AND mediatype:{mediatype}",
+        "fl[]": ["identifier", "title", "licenseurl", "creator"],
+        "rows": limit * 4, "output": "json"}, timeout=15)
+    r.raise_for_status()
+    out = []
+    for doc in r.json().get("response", {}).get("docs", []):
+        if len(out) >= limit:
+            break
+        if not _archive_license_ok(doc.get("licenseurl", "")):
+            continue
+        ident = doc.get("identifier")
+        if not ident:
+            continue
+        try:
+            meta = _client.get(f"https://archive.org/metadata/{ident}",
+                               timeout=15).json()
+        except Exception:
+            continue
+        files = meta.get("files", [])
+        if media == "video":
+            cands = [f for f in files
+                     if f.get("name", "").lower().endswith(".mp4")
+                     and int(f.get("size") or 0) <= 250 * 1024 * 1024]
+            if not cands:
+                continue
+            chosen = min(cands, key=lambda f: int(f.get("size") or 0))
+            duration = None
+            try:
+                duration = float(chosen.get("length"))
+            except (TypeError, ValueError):
+                pass
+            out.append({
+                "title": doc.get("title") or ident,
+                "url": f"https://archive.org/download/{ident}/{chosen['name']}",
+                "thumb": f"https://archive.org/services/img/{ident}",
+                "license": doc["licenseurl"],
+                "creator": str(doc.get("creator") or "Internet Archive")[:120],
+                "source": "Internet Archive",
+                "page": f"https://archive.org/details/{ident}",
+                "duration": duration, "mime": "video/mp4"})
+        else:
+            cands = [f for f in files if f.get("name", "").lower().endswith(
+                (".jpg", ".jpeg", ".png"))]
+            if not cands:
+                continue
+            chosen = max(cands, key=lambda f: int(f.get("size") or 0))
+            url = f"https://archive.org/download/{ident}/{chosen['name']}"
+            out.append({
+                "title": doc.get("title") or ident, "url": url, "thumb": url,
+                "license": doc["licenseurl"],
+                "creator": str(doc.get("creator") or "Internet Archive")[:120],
+                "source": "Internet Archive",
+                "page": f"https://archive.org/details/{ident}",
+                "mime": "image/jpeg"})
+    return out
+
 def search(media: str, query: str, limit: int = 8):
     """Busca em todas as fontes disponíveis; falha de uma não derruba as outras."""
     results, errors = [], []
@@ -169,22 +278,43 @@ def search(media: str, query: str, limit: int = 8):
     if media == "image":
         sources = [lambda: _openverse("images", query, limit),
                    lambda: _wikimedia(query, limit, "image"),
+                   lambda: _nasa(query, limit, "image"),
+                   lambda: _archive(query, limit, "image"),
                    lambda: _pexels(query, limit, "image"),
                    lambda: _pixabay(query, limit, "image")]
     elif media == "video":
         sources = [lambda: _wikimedia(query, limit, "video"),
+                   lambda: _nasa(query, limit, "video"),
+                   lambda: _archive(query, limit, "video"),
                    lambda: _pexels(query, limit, "video"),
                    lambda: _pixabay(query, limit, "video")]
     elif media == "audio":
         sources = [lambda: _openverse("audio", query, limit)]
     else:
         raise ValueError("type deve ser image, video ou audio")
+    per_source = []
     for fn in sources:
         try:
-            results.extend(fn())
+            per_source.append(fn())
         except Exception as e:
             errors.append(str(e)[:160])
-    return {"query": query, "type": media, "results": results[:limit * 2],
+    # intercala as fontes (round-robin) p/ nenhuma monopolizar o limite
+    for i in range(max((len(s) for s in per_source), default=0)):
+        for s in per_source:
+            if i < len(s):
+                results.append(s[i])
+    # deduplica por URL e, em vídeo, prioriza mp4 e maior resolução
+    seen, unique = set(), []
+    for item in results:
+        key = (item.get("url") or "").split("?")[0].lower()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(item)
+    if media == "video":
+        unique.sort(key=lambda x: (
+            0 if x["url"].lower().split("?")[0].endswith(".mp4") else 1,
+            -(x.get("width") or 0)))
+    return {"query": query, "type": media, "results": unique[:limit * 2],
             "errors": errors,
             "keys_configured": {"pexels": bool(os.getenv("PEXELS_API_KEY")),
                                 "pixabay": bool(os.getenv("PIXABAY_API_KEY"))}}

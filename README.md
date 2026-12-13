@@ -98,7 +98,7 @@ docker-compose.yml  API + PostgreSQL + Redis (+ perfil GPU para ComfyUI)
 Com o `.env` desta máquina, o Beyond já usa: **Kokoro-82M** (voz pt-BR),
 **Whisper base** (legendas automáticas), **Qwen3-1.7B local** (roteirista,
 suba com `scripts/start_llm.sh`), **trilha de banco livre** por clima e
-**bancos gratuitos de imagem/vídeo/áudio** (Openverse + Wikimedia sem chave;
+**bancos gratuitos de imagem/vídeo/áudio** (Wikimedia + NASA + Internet Archive filtrado + Openverse sem chave;
 Pexels/Pixabay com chave gratuita) em `GET /api/stock/search` e no painel
 "Bancos gratuitos" da interface. Fundo de cena pode vir do banco com
 `BEYOND_STOCK_BG=1`. Detalhes e licenças em `docs/MODELS.md`.
@@ -140,7 +140,7 @@ acompanhando o player (clique na régua busca o tempo) e clique numa cena
 para selecionar (detalhes: timing, origem, prompt, fala).
 
 Fluxo de substituição, em passos na tela:
-1. **Buscar vídeo** nos bancos livres (Wikimedia Commons sem chave;
+1. **Buscar vídeo** nos bancos livres (Wikimedia, NASA e Internet Archive sem chave;
    Pexels/Pixabay com chave gratuita) — resultados com duração, resolução,
    licença e autor. Termos em inglês rendem mais.
 2. **Recorte**: defina o ponto de início (ex.: começar aos 12s do vídeo
@@ -154,8 +154,8 @@ Fluxo de substituição, em passos na tela:
    original fica guardada: **Desfazer** volta a ela. Fonte/autor/licença
    ficam registrados no diário da produção.
 
-Limitações honestas: sem chave, o catálogo de vídeo é o do Wikimedia
-(menor e mais documental que Pexels/Pixabay); se a cena nova for mais curta
+Limitações honestas: sem chave, o catálogo de vídeo é Wikimedia+NASA+Internet Archive
+(mais documental/espacial que Pexels/Pixabay); se a cena nova for mais curta
 que a narração, o áudio é cortado (mais longa = silêncio no fim) — prefira
 duração ≥ fala; a pré-visualização do recorte usa o arquivo original do
 banco, o enquadramento final é crop central no formato da produção.
