@@ -777,8 +777,9 @@ def _aux_install(pod_id):
                 "cd /workspace && curl -fsSL -o beyond.zip "
                 f"'{pkg}' && rm -rf beyond-tmp && mkdir beyond-tmp && "
                 "python3 -m zipfile -e beyond.zip beyond-tmp && "
-                "ls beyond-tmp && "
-                "nohup bash beyond-tmp/scripts/deploy_pod.sh "
+                "SRC=beyond-tmp; test -f $SRC/scripts/deploy_pod.sh || "
+                "SRC=beyond-tmp/beyond-studio-ai; ls $SRC && "
+                "nohup bash $SRC/scripts/deploy_pod.sh "
                 "> /workspace/deploy.log 2>&1 & echo DEPLOY_INICIADO")
             out = _exec(None, key, pod_id, cmd, timeout=25)
             LOG.info("deploy iniciado: %s", (out.get("stdout") or "")[:200])
@@ -830,8 +831,10 @@ def _aux_install(pod_id):
                       "cd /workspace && curl -fsSL -o beyond.zip "
                       f"'{pkg}' && rm -rf beyond-tmp && mkdir beyond-tmp && "
                       "python3 -m zipfile -e beyond.zip beyond-tmp && "
-                      "cp -a beyond-tmp/backend beyond-tmp/scripts "
-                      "beyond-tmp/frontend beyond-tmp/workflows "
+                      "SRC=beyond-tmp; test -d $SRC/backend || "
+                      "SRC=beyond-tmp/beyond-studio-ai; "
+                      "cp -a $SRC/backend $SRC/scripts "
+                      "$SRC/frontend $SRC/workflows "
                       "beyond-studio-ai/ 2>/dev/null; echo SYNC_OK",
                       timeout=25)
             except Exception:
