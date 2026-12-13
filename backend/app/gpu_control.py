@@ -66,7 +66,16 @@ def _client(http):
 
 
 def api_key():
-    return os.getenv("RUNPOD_API_KEY", "").strip()
+    key = os.getenv("RUNPOD_API_KEY", "").strip()
+    if key:
+        return key
+    try:  # servidor pode ter subido antes da chave existir no .env
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            if line.startswith("RUNPOD_API_KEY="):
+                return line.split("=", 1)[1].strip()
+    except Exception:
+        pass
+    return ""
 
 
 def _load_state():
