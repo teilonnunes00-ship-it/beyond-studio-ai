@@ -1,6 +1,0 @@
-.confirm-box{position:fixed;left:16px;right:16px;bottom:24px;z-index:99;background:#1e1b4b;color:#fff;border:2px solid #7c3aed;border-radius:16px;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
-.confirm-box p{margin:0 0 14px;font-size:17px;line-height:1.4}
-.confirm-btns{display:flex;gap:10px}
-.confirm-btns button{flex:1;padding:14px;border:0;border-radius:12px;font-size:16px;font-weight:700}
-.confirm-yes{background:#7c3aed;color:#fff}
-.confirm-no{background:#374151;color:#fff}
