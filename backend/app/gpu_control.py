@@ -72,6 +72,16 @@ GPU_CHAIN = [
      "label": "RTX 5000 Ada", "price": 0.49,
      "name": "beyond-studio-gpu-5000ada", "reserve": True,
      "min_cuda": "12.4", "image": IMAGE},
+    # Extras dentro do teto (13 dez 2026: as 3 primeiras reservas
+    # também estavam sem instância Community; L40 48GB é avançada e
+    # 3090 Ti 24GB segura o Wan TI2V-5B).
+    {"key": "l40", "id": "NVIDIA L40", "label": "L40", "price": 0.69,
+     "name": "beyond-studio-gpu-l40", "reserve": True,
+     "min_cuda": "12.4", "image": IMAGE},
+    {"key": "rtx3090ti", "id": "NVIDIA GeForce RTX 3090 Ti",
+     "label": "RTX 3090 Ti", "price": 0.27,
+     "name": "beyond-studio-gpu-3090ti", "reserve": True,
+     "min_cuda": "12.4", "image": IMAGE},
 ]
 PRIMARY_ATTEMPTS = 3        # tentativas na 4090 antes da reserva
 PRIMARY_RETRY_SECONDS = 30  # 3 tentativas ≈ 90 s, não 15 min
@@ -423,6 +433,8 @@ def status(http=None):
             globals().get("_fallback_thread") is not None and \
             _fallback_thread.is_alive():
         st = "starting"  # auxiliar na cadeia 4090 -> reserva
+    elif st == "off" and state.get("stage") == "error":
+        st = "error"
     pod_id = pod.get("id")
     if http is None and st in ("ready", "starting") and pod_id:
         if _pod_health(http, pod_id):
@@ -437,10 +449,12 @@ def status(http=None):
                           "GPU ligando (baixando imagem/modelos pode "
                           "levar minutos na 1ª vez).",
               "off": "GPU desligada (volume preservado; disco pode "
-                     "custar centavos/dia)."}[st]
+                     "custar centavos/dia).",
+              "error": state.get("stage_detail") or
+                       "Algo deu errado ao ligar."}[st]
     return {**base, "state": st, "pod_id": pod_id,
             **(_stage_fields({}, "off") if st == "off" else
-               _stage_fields(state, {"ready": "ready",
+               _stage_fields(state, {"ready": "ready", "error": "error",
                                      "starting": "starting"}[st])),
             "pod_url": f"https://{pod_id}-8000.proxy.runpod.net" if pod_id else None,
             "comfyui_url": f"https://{pod_id}-8188.proxy.runpod.net" if pod_id else None,
@@ -581,8 +595,9 @@ def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
         last_detail = detail
         LOG.warning("reserva %s não ligou: %s", entry["label"], detail)
     _set_stage("error",
-               "Nenhuma GPU da cadeia liberou (4090, 5090, A6000, "
-               "5000 Ada). Toque Ligar de novo mais tarde; nada foi "
+               "Nenhuma GPU da cadeia liberou (" +
+               ", ".join(e["label"] for e in GPU_CHAIN) +
+               "). Toque Ligar de novo mais tarde; nada foi "
                "cobrado enquanto não ligar.")
     return {"ok": False, "state": "error", "stage": "error",
             "stage_label": STAGES["error"][0], "progress_pct": None,
