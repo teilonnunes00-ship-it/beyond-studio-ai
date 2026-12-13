@@ -97,6 +97,20 @@ CATALOG = [
      "hardware": "internet + chave gratuita do usuário",
      "role": "Vídeo/imagem de stock de alta qualidade (defina PEXELS_API_KEY/PIXABAY_API_KEY)",
      "integration": "command", "env": "PEXELS_API_KEY"},
+    # ---- aceleração GPU (validar na próxima sessão; nada ligado ainda) ----
+    {"id": "lightx2v-lora", "stage": "aceleracao",
+     "name": "LoRA LightX2V 4-steps (Wan 2.2 A14B)",
+     "license": "Apache-2.0 (lightx2v/Wan2.2-Distill-Loras)",
+     "hardware": "GPU; pares high/low-noise do A14B (NÃO serve no TI2V-5B)",
+     "role": "Destilação: 20 -> 4 steps no A14B (CFG 1). Exige baixar os dois "
+             "experts A14B fp8 (~14,3 GB cada) + LoRAs (~1,2 GB cada); "
+             "medir qualidade/tempo na próxima sessão antes de virar padrão",
+     "integration": "gpu_setup", "env": ""},
+    {"id": "sageattention", "stage": "aceleracao", "name": "SageAttention",
+     "license": "Apache-2.0", "hardware": "GPU NVIDIA (pip install sageattention)",
+     "role": "Atenção quantizada: ganho esperado de 20-40% no Wan; "
+             "instalar no Pod via scripts/setup_pod.sh e medir",
+     "integration": "gpu_setup", "env": ""},
     # ---- pós-produção ----
     {"id": "real-esrgan", "stage": "upscale", "name": "Real-ESRGAN",
      "license": "BSD-3-Clause", "hardware": "GPU (CPU funciona, lento)",
@@ -118,6 +132,8 @@ def workflow_path(model):
         return Path(env_val)
     if model["id"] == "wan22" and config.COMFYUI_WORKFLOW:
         return Path(config.COMFYUI_WORKFLOW)
+    if model["id"] == "flux1-schnell":
+        return Path(config.COMFYUI_WORKFLOW_FLUX)
     return config.ROOT / "workflows" / f"{model['id']}_api_workflow.json"
 
 def availability(model):
@@ -138,6 +154,8 @@ def availability(model):
         exists = path.exists()
         return exists, f"workflow em {path.name} (requer ComfyUI/GPU online)" if exists else \
             f"exporte o workflow p/ workflows/{model['id']}_api_workflow.json ou defina {model['env']}"
+    if kind == "gpu_setup":
+        return False, "aguardando sessão GPU (setup_pod.sh instala/baixa e medimos)"
     return False, "integração desconhecida"
 
 def catalog_with_status():

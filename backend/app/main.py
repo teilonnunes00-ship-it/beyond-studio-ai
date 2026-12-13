@@ -3,7 +3,8 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, pipeline, stock
+from . import agents, auth, config, db, pipeline, runpod_client, stock
+from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
 
@@ -28,10 +29,16 @@ class CharacterIn(BaseModel):
     name: str; role: str = "personagem"; age_visual: str = ""; appearance: str = ""
     hair: str = ""; wardrobe: str = ""; traits: str = ""; personality: str = ""
     voice: str = "narrador_ptbr"; reference_notes: str = ""; color: str = "#ffaa3c"
+    reference_image: str = ""
 class ProductionIn(BaseModel):
     title: str; idea: str; script: str = ""; style: str = "cinematografico"
     aspect: str = "16:9"; duration_minutes: float = Field(default=5, ge=0.1, le=30)
-    engine: str = "local_preview"
+    engine: str = "local_preview"; preset: str = "profissional"
+    gpu: str = "rtx4090_community"; use_keyframe: bool = False
+class EstimateIn(BaseModel):
+    duration_minutes: float = Field(default=5, ge=0.1, le=30)
+    preset: str = "profissional"; gpu: str = "rtx4090_community"; workers: int = 1
+    scenes: int = 0
 
 # ---- saúde / motores ----
 @app.get("/api/health")
@@ -39,7 +46,26 @@ def health():
     return {"status": "ok", "service": "BEYOND STUDIO AI", "version": "0.1.0",
             "engines": [e.health() for e in ENGINES.values()],
             "llm": config.LLM_MODEL if config.LLM_BASE_URL else "motor local (sem LLM configurado)",
-            "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)"}
+            "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)",
+            "comfyui_workers": config.COMFYUI_URLS,
+            "runpod_auto_stop": runpod_client.auto_stop_status()}
+
+@app.get("/api/presets")
+def presets():
+    """Presets de geração + preços de placa p/ o estimador (UI)."""
+    return {"presets": {k: {**v, "input_sizes": {a: list(s) for a, s in v["input_sizes"].items()}}
+                        for k, v in PRESETS.items()},
+            "gpus": GPU_PRICES}
+
+@app.post("/api/estimate")
+def estimate(data: EstimateIn):
+    """Estimativa de custo GPU antes de gerar (não é orçamento)."""
+    if data.preset not in PRESETS:
+        raise HTTPException(422, f"Preset inválido. Opções: {list(PRESETS)}")
+    if data.gpu not in GPU_PRICES:
+        raise HTTPException(422, f"Placa inválida. Opções: {list(GPU_PRICES)}")
+    scenes = data.scenes or scene_count(data.duration_minutes * 60)
+    return estimate_cost(scenes, data.preset, data.gpu, data.workers)
 
 @app.get("/api/models")
 def models():
@@ -123,12 +149,18 @@ def create_production(project_id: str, data: ProductionIn, user=Depends(auth.cur
     _own_project(project_id, user)
     if data.engine != "auto" and data.engine not in ENGINES:
         raise HTTPException(422, f"Motor inválido. Opções: auto, {list(ENGINES)}")
+    if data.preset not in PRESETS:
+        raise HTTPException(422, f"Preset inválido. Opções: {list(PRESETS)}")
+    if data.gpu not in GPU_PRICES:
+        raise HTTPException(422, f"Placa inválida. Opções: {list(GPU_PRICES)}")
     # Produto: 5–30 min. Abaixo de 5 só em modo teste explícito (duration_minutes < 5).
     prod = {"id": db.uid(), "project_id": project_id, "owner_id": user["id"],
             "title": data.title, "idea": data.idea, "script": data.script,
             "style": data.style, "aspect": data.aspect,
             "duration_seconds": int(round(data.duration_minutes * 60)),
-            "engine": data.engine, "status": "queued", "progress": 0,
+            "engine": data.engine, "preset": data.preset, "gpu": data.gpu,
+            "use_keyframe": int(data.use_keyframe),
+            "status": "queued", "progress": 0,
             "stage": "Na fila", "bible_json": None, "output_path": None,
             "srt_path": None, "qc_json": None, "error": None,
             "created_at": db.now(), "updated_at": db.now()}

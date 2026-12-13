@@ -91,3 +91,14 @@ render final no melhor, e nada trava por falta de GPU.
 - **Bancos gratuitos** (`backend/app/stock.py`, `GET /api/stock/search?type=image|video|audio&q=...` e painel na interface): Openverse (imagem/áudio CC) e Wikimedia Commons (imagem/vídeo) sem chave; Pexels/Pixabay entram com `PEXELS_API_KEY`/`PIXABAY_API_KEY` gratuitas do usuário. Fundo de cena pode vir do banco (`BEYOND_STOCK_BG=1`), com fallback p/ cenário desenhado.
 - **Ainda aguardando GPU/setup:** Wan/LTX/CogVideoX/SkyReels/Hunyuan/FLUX (workflow ComfyUI), ACE-Step (música gerada; hoje a trilha é de banco), Chatterbox/Qwen3-TTS (clonagem), Real-ESRGAN/RIFE.
 - Modelos locais ficam em `models/` (fora do git/zip): kokoro-v1.0.onnx, voices-v1.0.bin, whisper/, qwen3-1.7b-q8_0.gguf.
+
+## Aceleração GPU (preparado, aguardando medição)
+- **LoRA LightX2V 4-steps** (Apache-2.0): destilação do Wan 2.2 **A14B**
+  (pares high/low-noise, ~1,2 GB cada, arquivos Comfy-Org
+  `wan2.2_i2v_lightx2v_4steps_lora_v1_*_noise.safetensors`). Não existe
+  para o TI2V-5B — usar exige baixar os experts A14B fp8 (~14,3 GB cada)
+  e o VAE do Wan 2.1. `scripts/setup_pod.sh --with-a14b` baixa tudo.
+- **SageAttention** (Apache-2.0, pip): atenção quantizada, ganho esperado
+  de 20–40%; setup tenta instalar com fallback e a medição é na sessão GPU.
+- Presets/estimador em `backend/app/presets.py`: profissional medido
+  (254 s/cena, 4090), rascunho/cinema estimados por escala.

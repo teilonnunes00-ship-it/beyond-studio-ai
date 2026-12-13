@@ -13,10 +13,15 @@ from pathlib import Path
 import httpx
 
 # ComfyUI é serviço local/interno: nunca passar por proxy do ambiente.
-_http = httpx.Client(trust_env=False)
+_comfy_token = os.getenv("COMFYUI_TOKEN", "")
+_http = httpx.Client(trust_env=False, headers=(
+    {"Authorization": f"Bearer {_comfy_token}"} if _comfy_token else {}))
 from PIL import Image, ImageDraw, ImageFont
 from . import config
 
+# Tamanho FINAL do previz local. (A entrada do Wan/ComfyUI é outra conta:
+# o VAE do Wan 2.2 devolve o dobro do pedido — ver presets.py, que já
+# compensa pedindo metade da saída desejada.)
 SIZES = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (960, 960)}
 FONT_CANDIDATES = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
@@ -548,7 +553,7 @@ class LocalPreviewEngine:
         return {"engine": self.name, "available": True,
                 "detail": "Pillow + FFmpeg; storyboard animado com câmera, música e legendas"}
 
-    def generate_clip(self, scene, characters, aspect, workdir: Path):
+    def generate_clip(self, scene, characters, aspect, workdir: Path, preset=None, use_keyframe=False):
         w, h = SIZES.get(aspect, SIZES["16:9"])
         duration = float(scene["duration_seconds"])
         keyframe = make_keyframe(scene, characters, aspect,
@@ -565,16 +570,105 @@ class LocalPreviewEngine:
               "-crf", "21", "-c:a", "aac", "-b:a", "128k", "-shortest", str(clip)])
         return {"clip_path": str(clip), "keyframe_path": str(keyframe), "has_voice": has_voice}
 
+class ComfyWorker:
+    """Um endpoint ComfyUI (um Pod/placa). Pool = vários workers."""
+    def __init__(self, url, http=None):
+        self.url = url.rstrip("/")
+        self.http = http or _http
+
+    def health(self):
+        try:
+            r = self.http.get(f"{self.url}/system_stats", timeout=5)
+            return r.status_code == 200
+        except Exception:
+            return False
+
+    def upload_image(self, image_path):
+        """POST /upload/image -> nome do arquivo no servidor ComfyUI."""
+        image_path = Path(image_path)
+        with open(image_path, "rb") as fh:
+            r = self.http.post(f"{self.url}/upload/image",
+                               files={"image": (image_path.name, fh, "image/jpeg")},
+                               data={"overwrite": "true"}, timeout=60)
+        r.raise_for_status()
+        data = r.json()
+        return data.get("name") or image_path.name
+
+    def run_workflow(self, workflow, timeout=None):
+        """Envia workflow API, aguarda e retorna lista de arquivos de saída."""
+        workflow = {k: v for k, v in workflow.items() if not k.startswith("_")}
+        client_id = uuid.uuid4().hex
+        r = self.http.post(f"{self.url}/prompt",
+                           json={"prompt": workflow, "client_id": client_id}, timeout=30)
+        r.raise_for_status()
+        prompt_id = r.json()["prompt_id"]
+        deadline = time.time() + (timeout or int(os.getenv("COMFYUI_TIMEOUT", "3600")))
+        while time.time() < deadline:
+            hist = self.http.get(f"{self.url}/history/{prompt_id}", timeout=30).json()
+            if prompt_id in hist:
+                status = hist[prompt_id].get("status", {})
+                if status.get("status_str") == "error":
+                    raise RuntimeError(f"ComfyUI retornou erro: {str(status)[:400]}")
+                files = []
+                for node_out in hist[prompt_id].get("outputs", {}).values():
+                    for key in ("videos", "gifs", "images"):
+                        files.extend(node_out.get(key, []))
+                return files
+            time.sleep(5)
+        raise RuntimeError("Timeout aguardando o ComfyUI gerar a cena")
+
+    def download(self, file_info, dest: Path):
+        data = self.http.get(f"{self.url}/view", params={
+            "filename": file_info["filename"],
+            "subfolder": file_info.get("subfolder", ""),
+            "type": file_info.get("type", "output")}, timeout=120).content
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        return dest
+
+
+class WorkerPool:
+    """Distribui cenas entre workers livres (round-robin com trava).
+
+    Falha de um worker não derruba a produção: a cena tenta o próximo
+    worker saudável; só falha se todos falharem.
+    """
+    def __init__(self, urls=None, workers=None):
+        self.workers = workers if workers is not None else \
+            [ComfyWorker(u) for u in (urls or config.COMFYUI_URLS)]
+        self._idx = 0
+        self._lock = __import__("threading").Lock()
+
+    def __len__(self):
+        return len(self.workers)
+
+    def healthy(self):
+        return [w for w in self.workers if w.health()]
+
+    def status(self):
+        return [{"url": w.url, "available": w.health()} for w in self.workers]
+
+    def ordered(self):
+        """Workers em ordem rotativa (espalha a carga entre placas)."""
+        with self._lock:
+            start = self._idx
+            self._idx += 1
+        n = len(self.workers)
+        return [self.workers[(start + i) % n] for i in range(n)] if n else []
+
+
 class ComfyUIEngine:
-    """Motor de difusão via ComfyUI, parametrizado por modelo.
+    """Motor de difusão via ComfyUI, parametrizado por modelo e preset.
 
     Cada modelo (Wan, LTX, CogVideoX, SkyReels, Hunyuan) tem seu workflow
     exportado; o backend substitui os mesmos placeholders em todos.
+    Suporta pool de workers (COMFYUI_URLS) e keyframe FLUX -> Wan I2V.
     """
     def __init__(self, name="comfyui_wan", label="ComfyUI + Wan 2.2 (GPU)",
-                 workflow_env="COMFYUI_WORKFLOW_WAN", model_id="wan22"):
+                 workflow_env="COMFYUI_WORKFLOW_WAN", model_id="wan22", pool=None):
         self.name, self.label = name, label
         self.workflow_env, self.model_id = workflow_env, model_id
+        self.pool = pool or WorkerPool()
 
     @property
     def workflow_path(self):
@@ -585,70 +679,109 @@ class ComfyUIEngine:
             return Path(config.COMFYUI_WORKFLOW)
         return config.ROOT / "workflows" / f"{self.model_id}_api_workflow.json"
 
-    def health(self):
-        try:
-            r = _http.get(f"{config.COMFYUI_URL}/system_stats", timeout=5)
-            wf = self.workflow_path
-            ok = r.status_code == 200 and wf.exists()
-            return {"engine": self.name, "available": ok,
-                    "detail": f"ComfyUI em {config.COMFYUI_URL}: "
-                              f"{'online' if r.status_code == 200 else r.status_code}; "
-                              f"workflow {wf.name}: {'ok' if wf.exists() else 'não exportado ainda'}"}
-        except Exception as e:
-            return {"engine": self.name, "available": False,
-                    "detail": f"ComfyUI inacessível em {config.COMFYUI_URL} ({e}). "
-                              f"Suba o worker GPU e exporte o workflow ({self.workflow_env})."}
+    @property
+    def i2v_workflow_path(self):
+        env_val = os.getenv("COMFYUI_WORKFLOW_WAN_I2V", "")
+        return Path(env_val) if env_val else \
+            config.ROOT / "workflows" / "wan22_i2v_api_workflow.json"
 
-    def _fill(self, node, scene, aspect):
-        w, h = SIZES.get(aspect, SIZES["16:9"])
+    @property
+    def flux_workflow_path(self):
+        return Path(config.COMFYUI_WORKFLOW_FLUX)
+
+    def health(self):
+        wf = self.workflow_path
+        workers = self.pool.status()
+        online = sum(1 for w in workers if w["available"])
+        ok = online > 0 and wf.exists()
+        return {"engine": self.name, "available": ok, "workers": workers,
+                "detail": f"ComfyUI: {online}/{len(workers)} worker(s) online "
+                          f"({', '.join(w['url'] for w in workers)}); "
+                          f"workflow {wf.name}: {'ok' if wf.exists() else 'não exportado ainda'}"}
+
+    def _fill(self, node, scene, aspect, preset=None, start_image=None):
+        from .presets import get_preset
+        p = get_preset(preset)
+        w, h = p["input_sizes"].get(aspect, p["input_sizes"]["16:9"])
         repl = {"{{PROMPT}}": scene["prompt"], "{{NEGATIVE}}": scene["negative_prompt"],
                 "{{SEED}}": str(scene["seed"]), "{{WIDTH}}": str(w), "{{HEIGHT}}": str(h),
-                "{{FRAMES}}": str(max(25, int(float(scene["duration_seconds"]) * 16))),
+                "{{FRAMES}}": str(p["frames"]), "{{STEPS}}": str(p["steps"]),
+                "{{CFG}}": str(p["cfg"]), "{{SAMPLER}}": p["sampler"],
+                "{{SCHEDULER}}": p["scheduler"],
+                "{{START_IMAGE}}": start_image or "",
                 "{{FILENAME_PREFIX}}": f"beyond_scene_{scene['idx']:03d}"}
+        numeric = ("{{SEED}}", "{{WIDTH}}", "{{HEIGHT}}", "{{FRAMES}}", "{{STEPS}}", "{{CFG}}")
         if isinstance(node, dict):
-            return {k: self._fill(v, scene, aspect) for k, v in node.items()}
+            return {k: self._fill(v, scene, aspect, preset, start_image)
+                    for k, v in node.items()}
         if isinstance(node, list):
-            return [self._fill(v, scene, aspect) for v in node]
+            return [self._fill(v, scene, aspect, preset, start_image) for v in node]
         if isinstance(node, str):
             for k, v in repl.items():
-                if node == k and k in ("{{SEED}}", "{{WIDTH}}", "{{HEIGHT}}", "{{FRAMES}}"):
-                    return int(v)
+                if node == k and k in numeric:
+                    return float(v) if k == "{{CFG}}" else int(v)
                 node = node.replace(k, v)
             return node
         return node
 
-    def generate_clip(self, scene, characters, aspect, workdir: Path):
-        wf_path = self.workflow_path
+    def _keyframe_for(self, worker, scene, characters, aspect, preset, workdir):
+        """Imagem inicial da cena: referência do personagem ou keyframe FLUX.
+
+        Retorna (nome_no_servidor, caminho_local) ou (None, None) p/ cair
+        no text-to-video. Nunca inventa: sem referência e sem workflow
+        FLUX, o caminho atual T2V segue intacto.
+        """
+        for c in characters or []:
+            ref = (c.get("reference_image") or "").strip()
+            if ref and Path(ref).exists():
+                return worker.upload_image(ref), ref
+        flux_wf = self.flux_workflow_path
+        if not flux_wf.exists():
+            return None, None
+        workflow = self._fill(json.loads(flux_wf.read_text()), scene, aspect, preset)
+        files = worker.run_workflow(workflow)
+        images = [f for f in files
+                  if f["filename"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
+        if not images:
+            return None, None
+        local = workdir / f"scene_{scene['idx']:03d}_keyframe.png"
+        worker.download(images[0], local)
+        return worker.upload_image(local), str(local)
+
+    def _generate_on(self, worker, scene, characters, aspect, workdir, preset, use_keyframe):
+        start_image, keyframe_path = None, None
+        if use_keyframe and self.model_id == "wan22":
+            start_image, keyframe_path = self._keyframe_for(
+                worker, scene, characters, aspect, preset, workdir)
+        wf_path = self.i2v_workflow_path if start_image else self.workflow_path
         if not wf_path.exists():
             raise RuntimeError(f"Workflow ComfyUI não encontrado: {wf_path}. "
                                "Exporte o workflow Wan 2.2 em formato API (ver workflows/README.md).")
-        workflow = self._fill(json.loads(wf_path.read_text()), scene, aspect)
-        client_id = uuid.uuid4().hex
-        r = _http.post(f"{config.COMFYUI_URL}/prompt",
-                       json={"prompt": workflow, "client_id": client_id}, timeout=30)
-        r.raise_for_status()
-        prompt_id = r.json()["prompt_id"]
-        deadline = time.time() + int(os.getenv("COMFYUI_TIMEOUT", "3600"))
-        while time.time() < deadline:
-            hist = _http.get(f"{config.COMFYUI_URL}/history/{prompt_id}", timeout=30).json()
-            if prompt_id in hist:
-                outputs = hist[prompt_id].get("outputs", {})
-                for node_out in outputs.values():
-                    for key in ("videos", "gifs", "images"):
-                        for f in node_out.get(key, []):
-                            name = f["filename"]
-                            if name.lower().endswith((".mp4", ".webm", ".mov", ".gif")):
-                                data = _http.get(f"{config.COMFYUI_URL}/view", params={
-                                    "filename": name, "subfolder": f.get("subfolder", ""),
-                                    "type": f.get("type", "output")}, timeout=120).content
-                                clip = workdir / f"scene_{scene['idx']:03d}.mp4"
-                                clip.parent.mkdir(parents=True, exist_ok=True)
-                                clip.write_bytes(data)
-                                return {"clip_path": str(clip), "keyframe_path": None,
-                                        "has_voice": False}
-                raise RuntimeError("ComfyUI concluiu sem arquivo de vídeo na saída do workflow")
-            time.sleep(5)
-        raise RuntimeError("Timeout aguardando o ComfyUI gerar a cena")
+        workflow = self._fill(json.loads(wf_path.read_text()), scene, aspect,
+                              preset, start_image)
+        files = worker.run_workflow(workflow)
+        for f in files:
+            if f["filename"].lower().endswith((".mp4", ".webm", ".mov", ".gif")):
+                clip = workdir / f"scene_{scene['idx']:03d}.mp4"
+                worker.download(f, clip)
+                return {"clip_path": str(clip), "keyframe_path": keyframe_path,
+                        "has_voice": False, "worker": worker.url}
+        raise RuntimeError("ComfyUI concluiu sem arquivo de vídeo na saída do workflow")
+
+    def generate_clip(self, scene, characters, aspect, workdir: Path,
+                      preset=None, use_keyframe=False):
+        errors = []
+        for worker in self.pool.ordered():
+            if not worker.health():
+                errors.append(f"{worker.url}: offline")
+                continue
+            try:
+                return self._generate_on(worker, scene, characters, aspect,
+                                         workdir, preset, use_keyframe)
+            except Exception as e:
+                errors.append(f"{worker.url}: {e}")
+        raise RuntimeError("Todos os workers ComfyUI falharam: " + " | ".join(errors))
+
 
 ENGINES = {e.name: e for e in (
     LocalPreviewEngine(),

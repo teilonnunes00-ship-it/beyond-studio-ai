@@ -102,3 +102,32 @@ suba com `scripts/start_llm.sh`), **trilha de banco livre** por clima e
 Pexels/Pixabay com chave gratuita) em `GET /api/stock/search` e no painel
 "Bancos gratuitos" da interface. Fundo de cena pode vir do banco com
 `BEYOND_STOCK_BG=1`. Detalhes e licenças em `docs/MODELS.md`.
+
+## Preparação GPU (12 dez 2026, sem GPU ligada)
+
+Depois da primeira sessão RunPod (RTX 4090, Wan 2.2 TI2V-5B, ~254 s/cena
+na config validada), o Beyond ganhou, tudo testado sem GPU:
+
+- **Presets** `rascunho` / `profissional` (medido) / `cinema` (estimado) —
+  frames/steps/cfg/resolução de entrada já compensando o VAE do Wan 2.2,
+  que devolve o dobro do tamanho pedido (`backend/app/presets.py`,
+  `GET /api/presets`).
+- **Estimador de custo** `POST /api/estimate` + exibição na interface antes
+  de gerar (placas 4090 Community/Secure, PRO 6000, B300; é estimativa).
+- **Pool de workers**: `COMFYUI_URLS` com vários endpoints; cenas em
+  paralelo, uma por placa, com fallback se um worker cair.
+- **Auto-stop RunPod**: ao fim da fila GPU, para o Pod (stop, nunca
+  terminate) se `RUNPOD_AUTO_STOP=1` + `RUNPOD_API_KEY` + `RUNPOD_POD_ID`
+  no `.env`. Script manual: `scripts/runpod_stop.py`.
+- **Keyframe FLUX → Wan I2V** atrás de flag (`use_keyframe` na produção ou
+  `BEYOND_KEYFRAME=1`): referência do personagem (`reference_image`) ou
+  keyframe FLUX.1-schnell vira imagem inicial da cena. Workflows em
+  `workflows/flux_keyframe_api_workflow.json` e `wan22_i2v_api_workflow.json`
+  — **precisam validação na próxima sessão GPU**.
+- **Setup do Pod** idempotente: `scripts/setup_pod.sh` baixa Wan 5B +
+  FLUX schnell (e A14B + LoRA LightX2V com `--with-a14b`), tenta
+  SageAttention e imprime checklist. LightX2V só existe para o A14B,
+  não para o TI2V-5B.
+- **Pós-produção opcional**: `INTERPOLATE_COMMAND` (RIFE) e
+  `UPSCALE_COMMAND` (Real-ESRGAN), desativados por padrão; falha mantém
+  o vídeo original.

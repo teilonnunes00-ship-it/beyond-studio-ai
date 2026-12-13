@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import agents, config, db
 from .engines import ENGINES
+from . import postprocess, runpod_client
+from .presets import estimate_cost, get_preset
 from .models_catalog import VIDEO_FALLBACK_CHAIN
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="beyond")
@@ -121,25 +123,62 @@ def run_production(pid):
             raise RuntimeError(health["detail"])
     workdir = config.STORAGE_DIR / pid
     workdir.mkdir(parents=True, exist_ok=True)
+    preset = prod.get("preset") or "profissional"
+    use_keyframe = bool(prod.get("use_keyframe")) or config.KEYFRAME_ENABLED
+    workers = len(getattr(engine, "pool", []) or []) or 1
+    est = estimate_cost(len(scenes), preset, prod.get("gpu") or "rtx4090_community", workers)
+    db.event(pid, "Produtor Visual",
+             f"Preset {preset} ({get_preset(preset)['label']}), keyframe FLUX: "
+             f"{'sim' if use_keyframe else 'não'}, workers: {workers}. "
+             f"Custo GPU estimado: US$ {est['estimated_usd']} "
+             f"({est['gpu_label']}, ~{est['wall_minutes']} min de parede). {est['note']}")
     _set(pid, status="running", stage=f"Gerando clipes ({engine.label})", error=None)
     total = len(scenes)
-    for i, scene in enumerate(scenes):
-        if scene["status"] == "done" and scene["clip_path"] and Path(scene["clip_path"]).exists():
-            continue  # retomada: não regenera o que já ficou pronto
+    pending = [sc for sc in scenes
+               if not (sc["status"] == "done" and sc["clip_path"]
+                       and Path(sc["clip_path"]).exists())]
+    done_count = total - len(pending)
+    progress_lock = threading.Lock()
+
+    def _one(scene):
+        nonlocal done_count
         db.update("scenes", scene["id"], {"status": "generating", "error": None})
-        try:
-            result = engine.generate_clip(scene, characters, prod["aspect"], workdir)
-            db.update("scenes", scene["id"], {"status": "done",
-                      "clip_path": result["clip_path"],
-                      "keyframe_path": result.get("keyframe_path")})
-            db.event(pid, "Produtor Visual", f"Cena {scene['idx']+1}/{total} pronta.")
-        except Exception as e:
-            db.update("scenes", scene["id"], {"status": "failed", "error": str(e)[:500]})
-            raise RuntimeError(f"Cena {scene['idx']+1} falhou: {e}")
-        _set(pid, progress=15 + int(65 * (i + 1) / total),
-             stage=f"Cena {i+1} de {total} gerada")
+        result = engine.generate_clip(scene, characters, prod["aspect"], workdir,
+                                      preset=preset, use_keyframe=use_keyframe)
+        db.update("scenes", scene["id"], {"status": "done",
+                  "clip_path": result["clip_path"],
+                  "keyframe_path": result.get("keyframe_path")})
+        with progress_lock:
+            done_count += 1
+            db.event(pid, "Produtor Visual",
+                     f"Cena {scene['idx']+1}/{total} pronta"
+                     + (f" (worker {result['worker']})." if result.get("worker") else "."))
+            _set(pid, progress=15 + int(65 * done_count / total),
+                 stage=f"{done_count} de {total} cenas geradas")
+
+    # GPU: uma thread por worker do pool. Previz local: sequencial (CPU).
+    parallel = workers if engine.name != "local_preview" else 1
+    if parallel > 1 and len(pending) > 1:
+        with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="beyond-scene") as pool:
+            futures = {pool.submit(_one, sc): sc for sc in pending}
+            for fut, sc in futures.items():
+                try:
+                    fut.result()
+                except Exception as e:
+                    db.update("scenes", sc["id"], {"status": "failed", "error": str(e)[:500]})
+                    raise RuntimeError(f"Cena {sc['idx']+1} falhou: {e}")
+    else:
+        for sc in pending:
+            try:
+                _one(sc)
+            except Exception as e:
+                db.update("scenes", sc["id"], {"status": "failed", "error": str(e)[:500]})
+                raise RuntimeError(f"Cena {sc['idx']+1} falhou: {e}")
     _set(pid, stage="Editor montando o vídeo final", progress=85)
     output, srt = assemble(pid, prod)
+    output, post_notes = postprocess.apply_postprocess(output)
+    for note in post_notes:
+        db.event(pid, "Editor", note)
     db.event(pid, "Editor", "Montagem concluída com transições e legendas.")
     _set(pid, stage="Controle de qualidade verificando", progress=93)
     qc = quality_control(pid, prod, output)
@@ -149,6 +188,11 @@ def run_production(pid):
     _set(pid, status="done" if not qc["critical"] else "failed",
          stage="Vídeo pronto" if not qc["critical"] else "QC encontrou problema crítico",
          progress=100, output_path=str(output), srt_path=str(srt), qc_json=db.dumps(qc))
+    if engine.name != "local_preview":
+        active = db.one("SELECT COUNT(*) AS n FROM productions "
+                        "WHERE status IN ('queued','running','planning') AND id<>?", (pid,))
+        stop = runpod_client.maybe_auto_stop(active["n"] if active else 0)
+        db.event(pid, "Sistema", f"Auto-stop RunPod: {stop['detail']}")
 
 def assemble(pid, prod):
     scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))

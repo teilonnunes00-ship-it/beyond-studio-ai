@@ -30,3 +30,14 @@ a produção falha com a causa explícita — sem fingir geração.
 Para séries, o workflow recomendado é: keyframe com FLUX.1-schnell usando a imagem
 de referência do personagem (ficha em `characters.reference_notes`) → Wan I2V a partir
 desse quadro. O prompt já chega com a ficha completa do personagem e seed fixo do elenco.
+
+## Workflows versionados (12 dez 2026)
+- `wan22_api_workflow.json` — T2V validado no Pod (placeholders de prompt,
+  seed, tamanho de ENTRADA = metade da saída, frames, steps, cfg, sampler).
+- `wan22_i2v_api_workflow.json` — mesmo grafo + `LoadImage`
+  (`{{START_IMAGE}}`) ligado ao `start_image` do WanImageToVideo.
+- `flux_keyframe_api_workflow.json` — FLUX.1-schnell (UNETLoader +
+  DualCLIPLoader type flux + ae.safetensors, 4 steps, CFG 1).
+  **Precisa validação na próxima sessão GPU** antes de uso em produção.
+- Setup completo do Pod: `scripts/setup_pod.sh` (volume persistente +
+  Community Cloud primeiro; sem volume, parar o Pod apaga os modelos).

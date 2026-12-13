@@ -29,13 +29,15 @@ CREATE TABLE IF NOT EXISTS projects(
 CREATE TABLE IF NOT EXISTS characters(
  id TEXT PRIMARY KEY, project_id TEXT, name TEXT, role TEXT, age_visual TEXT,
  appearance TEXT, hair TEXT, wardrobe TEXT, traits TEXT, personality TEXT,
- voice TEXT, reference_notes TEXT, seed INTEGER, color TEXT, created_at TEXT);
+ voice TEXT, reference_notes TEXT, seed INTEGER, color TEXT, created_at TEXT,
+ reference_image TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS productions(
  id TEXT PRIMARY KEY, project_id TEXT, owner_id TEXT, title TEXT, idea TEXT,
  script TEXT, style TEXT, aspect TEXT, duration_seconds INTEGER, engine TEXT,
  status TEXT, progress INTEGER DEFAULT 0, stage TEXT, bible_json TEXT,
  output_path TEXT, srt_path TEXT, qc_json TEXT, error TEXT,
- created_at TEXT, updated_at TEXT);
+ created_at TEXT, updated_at TEXT, preset TEXT DEFAULT 'profissional',
+ gpu TEXT DEFAULT 'rtx4090_community', use_keyframe INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS scenes(
  id TEXT PRIMARY KEY, production_id TEXT, idx INTEGER, sequence_name TEXT,
  title TEXT, location TEXT, action TEXT, narration TEXT, dialogue TEXT,
@@ -49,6 +51,18 @@ CREATE TABLE IF NOT EXISTS events(
 def init():
     with _lock, conn() as c:
         c.executescript(SCHEMA)
+        # Migrações aditivas (bancos antigos continuam funcionando).
+        migrations = {
+            "productions": {"preset": "TEXT DEFAULT 'profissional'",
+                            "gpu": "TEXT DEFAULT 'rtx4090_community'",
+                            "use_keyframe": "INTEGER DEFAULT 0"},
+            "characters": {"reference_image": "TEXT DEFAULT ''"},
+        }
+        for table, columns in migrations.items():
+            existing = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+            for col, decl in columns.items():
+                if col not in existing:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 def q(sql, args=()):
     with conn() as c:

@@ -26,3 +26,20 @@ Vídeo de teste (30 s) e de 5 min pelo mesmo fluxo.
 - Lip-sync (Wan S2V), dublagem multilíngue, legendas automáticas por idioma.
 - Colaboração em tempo real, comentários por cena, versionamento de episódios.
 - Marketplace de personagens/estilos e API pública para criadores.
+
+## Checklist da próxima sessão GPU (em ordem)
+1. [Usuário] Criar API key no console RunPod (Settings → API Keys) e colar
+   no `.env` (`RUNPOD_API_KEY`), junto de `RUNPOD_POD_ID` e
+   `RUNPOD_AUTO_STOP=1` quando o Pod existir. Nunca enviar a chave no chat.
+2. Ligar Pod **Community Cloud** (4090 ~US$0,34/h) com **volume persistente**
+   em `/workspace` (sem volume, parar apaga os modelos) e template ComfyUI.
+3. Rodar `scripts/setup_pod.sh` no Pod (Wan 5B + FLUX; `--with-a14b` p/
+   LightX2V). Conferir checklist e `/models/*` na API.
+4. Medir: 1 cena preset profissional (meta ~254 s), 1 com SageAttention,
+   1 rascunho e 1 cinema — atualizar `seconds_per_scene` com valores reais.
+5. Validar keyframe FLUX → Wan I2V (nomes de nós/arquivos) com a referência
+   oficial Caio/Brasa; só então ligar `use_keyframe` em produção.
+6. Se A14B + LightX2V: medir 4 steps/CFG 1 vs profissional (tempo e
+   qualidade) antes de virar preset padrão.
+7. LoRA de personagem (Caio/Brasa/Lia) na RTX PRO 6000 96GB.
+8. Confirmar auto-stop ao fim da fila e saldo no Billing.

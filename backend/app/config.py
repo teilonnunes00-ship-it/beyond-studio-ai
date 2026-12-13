@@ -20,7 +20,23 @@ DB_PATH = Path(os.getenv("BEYOND_DB_PATH", DATA_DIR / "beyond.db"))
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
 REDIS_URL = os.getenv("REDIS_URL", "")  # vazio = fila em processo (MVP)
 COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
+# Pool de workers: lista separada por vírgula (vários Pods/placas ao mesmo
+# tempo). Sem COMFYUI_URLS, usa só COMFYUI_URL (compatibilidade).
+COMFYUI_URLS = [u.strip().rstrip("/") for u in
+                os.getenv("COMFYUI_URLS", "").split(",") if u.strip()] or [COMFYUI_URL.rstrip("/")]
+COMFYUI_TOKEN = os.getenv("COMFYUI_TOKEN", "")  # Bearer do proxy RunPod, se houver
 COMFYUI_WORKFLOW = os.getenv("COMFYUI_WORKFLOW", str(ROOT / "workflows" / "wan22_api_workflow.json"))
+COMFYUI_WORKFLOW_FLUX = os.getenv("COMFYUI_WORKFLOW_FLUX",
+                                  str(ROOT / "workflows" / "flux_keyframe_api_workflow.json"))
+# Keyframe FLUX -> Wan I2V (atrás de flag; produção também pode pedir).
+KEYFRAME_ENABLED = os.getenv("BEYOND_KEYFRAME", "") == "1"
+# RunPod auto-stop (stop, nunca terminate). Chave só via .env, nunca no código.
+RUNPOD_API_KEY = os.getenv("RUNPOD_API_KEY", "")
+RUNPOD_POD_ID = os.getenv("RUNPOD_POD_ID", "")
+RUNPOD_AUTO_STOP = os.getenv("RUNPOD_AUTO_STOP", "") == "1"
+# Pós-produção opcional (desativada por padrão)
+UPSCALE_COMMAND = os.getenv("UPSCALE_COMMAND", "")
+INTERPOLATE_COMMAND = os.getenv("INTERPOLATE_COMMAND", "")
 # LLM opcional compatível com OpenAI (ex.: Ollama em http://127.0.0.1:11434/v1)
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen3:8b")

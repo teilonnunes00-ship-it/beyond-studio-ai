@@ -344,7 +344,29 @@ function updateDuration() {
     '≈ ' + scenes + ' cenas de ~6s, geradas uma a uma e montadas automaticamente.' +
     (minutes < 1 ? ' Modo teste pra validar o fluxo.' : '');
 }
-$('durationRange').addEventListener('input', updateDuration);
+$('durationRange').addEventListener('input', () => { updateDuration(); updateCostEstimate(); });
+
+async function updateCostEstimate() {
+  const box = $('costEstimate');
+  if (!box) return;
+  if ($('engine').value === 'local_preview') {
+    box.textContent = 'Previz local: custo de GPU US$ 0.';
+    return;
+  }
+  try {
+    const est = await api('/api/estimate', {
+      method: 'POST',
+      body: JSON.stringify({
+        duration_minutes: DURATIONS[Number($('durationRange').value)],
+        preset: $('preset').value, gpu: $('gpu').value, workers: 1,
+      }),
+    });
+    box.textContent = 'Estimativa GPU: ~US$ ' + est.estimated_usd.toFixed(2) +
+      ' (' + est.scenes + ' cenas × ~' + Math.round(est.seconds_per_scene / 60 * 10) / 10 +
+      ' min, ' + est.gpu_label + ', ~' + est.wall_minutes + ' min de parede). ' + est.note;
+  } catch (e) { box.textContent = ''; }
+}
+['preset', 'gpu', 'engine'].forEach(id => $(id).addEventListener('change', updateCostEstimate));
 
 function updateEngineHint() {
   $('engineHint').textContent = ENGINE_HINT[$('engine').value] || '';
@@ -472,7 +494,8 @@ $('createForm').onsubmit = async e => {
         title, idea, script: $('script').value,
         style: selectedStyle, aspect: selectedAspect,
         duration_minutes: DURATIONS[Number($('durationRange').value)],
-        engine: $('engine').value,
+        engine: $('engine').value, preset: $('preset').value,
+        gpu: $('gpu').value, use_keyframe: $('useKeyframe').checked,
       }),
     });
     toast('Produção "' + title + '" na fila. A equipe já está trabalhando.', 'success');
@@ -805,6 +828,7 @@ buildAspects();
 buildStockChips();
 updateDuration();
 updateEngineHint();
+updateCostEstimate();
 addCharacter({
   name: 'Caio', role: 'protagonista', age_visual: '23 anos',
   appearance: 'pele clara, cabelo castanho escuro ondulado bagunçado, barba leve, argolas pequenas',

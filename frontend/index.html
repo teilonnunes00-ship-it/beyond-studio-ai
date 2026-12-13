@@ -157,6 +157,26 @@
               </select>
               <p id="engineHint" class="muted small"></p>
             </div>
+            <div class="field">
+              <label for="preset">Preset de geração (GPU)</label>
+              <select id="preset">
+                <option value="rascunho">Rascunho — rápido, validar cena</option>
+                <option value="profissional" selected>Profissional — validado na 4090 (~4 min/cena)</option>
+                <option value="cinema">Cinema — máxima qualidade (cenas-herói)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="gpu">Placa (estimativa de custo)</label>
+              <select id="gpu">
+                <option value="rtx4090_community" selected>RTX 4090 Community — US$ 0,34/h</option>
+                <option value="rtx4090_secure">RTX 4090 Secure — US$ 0,89/h</option>
+                <option value="rtxpro6000_community">RTX PRO 6000 96GB — US$ 1,69/h</option>
+                <option value="b300">B300 — US$ 9,30/h</option>
+              </select>
+              <p id="costEstimate" class="muted small" aria-live="polite"></p>
+              <label class="muted small"><input type="checkbox" id="useKeyframe">
+                Keyframe FLUX por cena (consistência; requer sessão GPU validada)</label>
+            </div>
           </div>
         </fieldset>
 
