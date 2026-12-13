@@ -21,7 +21,25 @@ AUTH = base64.b64encode(
     f"{PROXY.username}:{PROXY.password}".encode()).decode()
 
 
+def tune(sock):
+    """Keepalive agressivo + NODELAY: o proxy de egress derruba CONNECT
+    ocioso; o heartbeat do hostc é de 15s, mas o TCP precisa sobreviver
+    a NAT/proxy entre pings."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 20)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 6)
+    except OSError:
+        pass
+
+
 def pipe(src, dst):
+    # Half-close correto: EOF numa direção só fecha a escrita do outro
+    # lado; NÃO derruba a direção contrária (o shutdown duplo antigo
+    # matava o WebSocket do hostc em qualquer fechamento parcial).
     try:
         while True:
             data = src.recv(65536)
@@ -31,17 +49,18 @@ def pipe(src, dst):
     except OSError:
         pass
     finally:
-        for s in (src, dst):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
 
 def handle(client):
     try:
+        tune(client)
         upstream = socket.create_connection((PROXY.hostname, PROXY.port),
                                             timeout=15)
+        tune(upstream)
         upstream.sendall(
             f"CONNECT {TARGET}:443 HTTP/1.1\r\nHost: {TARGET}:443\r\n"
             f"Proxy-Authorization: Basic {AUTH}\r\n\r\n".encode())

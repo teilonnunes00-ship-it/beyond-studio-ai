@@ -67,3 +67,15 @@ Com a GPU pronta o app troca automaticamente para a URL do Pod
 DESLIGAR GPU fica na tela inicial. Arquitetura e deploy do Pod:
 `docs/GPU_POD.md`. Servidor+túnel: `scripts/run_tunnel.sh`
 (URL temporária em `data/tunnel-url.txt`).
+
+## v3 — Conexão resiliente (versionCode 3)
+
+Login, status e ligar/desligar GPU insistem automaticamente em queda
+de túnel/rede (502/503/504): até 5 tentativas em ~30s com aviso
+"Conexão caiu, tentando de novo (2/5)…", botão da GPU desabilitado
+durante a tentativa (sem duplicar; o servidor também serializa
+start/stop e é idempotente). Se a URL salva do túnel antigo morreu,
+o app troca sozinho para a URL embutida na versão. No servidor,
+`scripts/run_tunnel.sh` ganhou watchdog que religa backend/shim em
+segundos preservando a URL pública (log em
+`data/logs/tunnel-watchdog.log`).

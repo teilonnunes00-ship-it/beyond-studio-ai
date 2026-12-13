@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Modo Estúdio conectado (v2): acessa TODOS os recursos do backend
+ * Modo Estúdio conectado (v3): acessa TODOS os recursos do backend
  * Beyond — produções/agentes, editor de timeline, legendas animadas,
  * bancos livres, modelos e controle da GPU RunPod (ligar/desligar).
  * O backend local é o controlador; com a GPU pronta o app troca para
@@ -54,7 +54,7 @@ public class StudioActivity extends Activity {
     // URL temporária do túnel atual (muda a cada reinício do servidor;
     // editável na tela de conexão).
     static final String DEFAULT_CONTROLLER_URL =
-            "https://uzc33ide379nv7jg.hostc.app";
+            "https://qmxvqc8zkibrz8nf.hostc.app";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -206,6 +206,30 @@ public class StudioActivity extends Activity {
         });
     }
 
+    /** Toast a cada retry de conexão (502/rede) das ações críticas. */
+    private ApiClient.RetryListener retryToast() {
+        return new ApiClient.RetryListener() {
+            @Override public void onRetry(int attempt, int total) {
+                toast("Conexão caiu, tentando de novo ("
+                        + attempt + "/" + total + ")…");
+            }
+        };
+    }
+
+    /**
+     * Se a URL salva (túnel antigo) morreu e difere da embutida nesta
+     * versão do app, troca para a embutida e devolve true p/ tentar de novo.
+     */
+    private boolean fallbackToDefaultUrl() {
+        if (DEFAULT_CONTROLLER_URL.equals(controller.baseUrl)) return false;
+        controller = new ApiClient(DEFAULT_CONTROLLER_URL, controller.token);
+        if (!onPod) api = controller;
+        prefs.edit().putString("controllerUrl", DEFAULT_CONTROLLER_URL)
+                .apply();
+        toast("Endereço do servidor atualizado automaticamente.");
+        return true;
+    }
+
     private void stopPolling() {
         if (poller != null) {
             ui.removeCallbacks(poller);
@@ -256,7 +280,9 @@ public class StudioActivity extends Activity {
                 status.setText("Testando…");
                 async(new AsyncTask() {
                     @Override public void run() throws Exception {
-                        JSONObject h = new ApiClient(url, "").getObj("/api/health");
+                        ApiClient tc = new ApiClient(url, "");
+                        tc.retryListener = retryToast();
+                        JSONObject h = tc.getObjResilient("/api/health");
                         final String msg = "Servidor OK: "
                                 + h.optString("service") + " v"
                                 + h.optString("version");
@@ -275,7 +301,14 @@ public class StudioActivity extends Activity {
                 status.setText("Entrando…");
                 async(new AsyncTask() {
                     @Override public void run() throws Exception {
-                        loginTo(url, email, pass, true);
+                        try {
+                            loginTo(url, email, pass, true);
+                        } catch (Exception e) {
+                            if (url.equals(DEFAULT_CONTROLLER_URL)) throw e;
+                            toast("Endereço antigo não respondeu; "
+                                    + "tentando o novo…");
+                            loginTo(DEFAULT_CONTROLLER_URL, email, pass, true);
+                        }
                         ui.post(new Runnable() {
                             @Override public void run() {
                                 showHome();
@@ -298,7 +331,9 @@ public class StudioActivity extends Activity {
         JSONObject body = new JSONObject();
         body.put("email", email);
         body.put("password", pass);
-        JSONObject r = new ApiClient(url, "").post("/api/auth/login", body);
+        ApiClient client = new ApiClient(url, "");
+        client.retryListener = retryToast();
+        JSONObject r = client.postResilient("/api/auth/login", body);
         String token = r.getString("token");
         if (isController) {
             controller = new ApiClient(url, token);
@@ -424,17 +459,26 @@ public class StudioActivity extends Activity {
     private void refreshGpu(final boolean announce) {
         async(new AsyncTask() {
             @Override public void run() throws Exception {
-                final JSONObject st = controller.getObj("/api/gpu/status");
-                gpuStatus = st;
+                controller.retryListener = retryToast();
+                JSONObject st;
+                try {
+                    st = controller.getObjResilient("/api/gpu/status");
+                } catch (Exception e) {
+                    if (!fallbackToDefaultUrl()) throw e;
+                    controller.retryListener = retryToast();
+                    st = controller.getObjResilient("/api/gpu/status");
+                }
+                final JSONObject stFinal = st;
+                gpuStatus = stFinal;
                 gpuStatusAtMs = System.currentTimeMillis();
                 ui.post(new Runnable() {
                     @Override public void run() { updateGpuCard(); }
                 });
                 // GPU pronta e ainda no controlador: troca p/ versão forte
-                if ("ready".equals(st.optString("state")) && !onPod
-                        && !st.isNull("pod_url")) {
+                if ("ready".equals(stFinal.optString("state")) && !onPod
+                        && !stFinal.isNull("pod_url")) {
                     try {
-                        String podUrl = st.getString("pod_url");
+                        String podUrl = stFinal.getString("pod_url");
                         String token = loginTo(podUrl,
                                 prefs.getString("email", ""),
                                 prefs.getString("password", ""), false);
@@ -454,6 +498,35 @@ public class StudioActivity extends Activity {
         });
     }
 
+    private void setGpuBtnBusy(final String label) {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (gpuToggleBtn != null) {
+                    gpuToggleBtn.setEnabled(false);
+                    gpuToggleBtn.setText(label);
+                }
+            }
+        });
+    }
+
+    /** Ligar/desligar com retry (5x) e fallback de URL; sempre reabilita. */
+    private JSONObject gpuActionResilient(String path) throws Exception {
+        try {
+            controller.retryListener = retryToast();
+            try {
+                return controller.postResilient(path, null);
+            } catch (Exception e) {
+                if (!fallbackToDefaultUrl()) throw e;
+                controller.retryListener = retryToast();
+                return controller.postResilient(path, null);
+            }
+        } finally {
+            ui.post(new Runnable() {
+                @Override public void run() { updateGpuCard(); }
+            });
+        }
+    }
+
     private void onGpuToggle() {
         if (gpuStatus == null) return;
         String state = gpuStatus.optString("state", "");
@@ -465,10 +538,11 @@ public class StudioActivity extends Activity {
                             + "Modelos e produções ficam salvos no volume.",
                     new Runnable() {
                         @Override public void run() {
+                            setGpuBtnBusy("Desligando…");
                             async(new AsyncTask() {
                                 @Override public void run() throws Exception {
-                                    JSONObject r = controller.post(
-                                            "/api/gpu/stop", null);
+                                    JSONObject r = gpuActionResilient(
+                                            "/api/gpu/stop");
                                     toast(r.optString("detail", "GPU desligada"));
                                     if (onPod) {
                                         api = controller;
@@ -489,10 +563,11 @@ public class StudioActivity extends Activity {
                             + "sempre visível na tela inicial.",
                     new Runnable() {
                         @Override public void run() {
+                            setGpuBtnBusy("Ligando… (pode levar um instante)");
                             async(new AsyncTask() {
                                 @Override public void run() throws Exception {
-                                    JSONObject r = controller.post(
-                                            "/api/gpu/start", null);
+                                    JSONObject r = gpuActionResilient(
+                                            "/api/gpu/start");
                                     toast(r.optString("detail",
                                             "GPU ligando…"));
                                     refreshGpu(false);

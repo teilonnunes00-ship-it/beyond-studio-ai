@@ -71,6 +71,40 @@ if [ ! -f data/logs/tunnel-supervisor.pid ] || \
   echo $! > data/logs/tunnel-supervisor.pid
 fi
 
+# --- watchdog: religa backend/shim se caírem (preserva a URL pública;
+# o cliente hostc reconecta sozinho e mantém o subdomínio) ---
+cat > data/bin/tunnel_watchdog.sh <<EOS
+#!/usr/bin/env bash
+cd "$ROOT"
+while true; do
+  if ! curl -fsS --max-time 5 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
+    echo "[\$(date -Is)] backend fora do ar, religando" >> data/logs/tunnel-watchdog.log
+    BEYOND_PUBLIC_TUNNEL=1 setsid nohup .venv/bin/uvicorn backend.app.main:app \\
+      --host 127.0.0.1 --port "$PORT" >> data/logs/backend-tunnel.log 2>&1 < /dev/null &
+    echo \$! > data/logs/backend.pid
+  fi
+  if ! (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null; then
+    echo "[\$(date -Is)] shim fora do ar, religando" >> data/logs/tunnel-watchdog.log
+    setsid nohup python3 scripts/connect_shim.py hostc.dev 443 \\
+      >> data/logs/shim-hostc.log 2>&1 < /dev/null &
+    echo \$! > data/logs/shim.pid
+  fi
+  URL=\$(cat data/tunnel-url.txt 2>/dev/null)
+  if [ -n "\$URL" ]; then
+    CODE=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "\$URL/api/health" || echo 000)
+    echo "[\$(date -Is)] publico \$CODE" >> data/logs/tunnel-watchdog.log
+  fi
+  sleep 20
+done
+EOS
+chmod +x data/bin/tunnel_watchdog.sh
+if [ ! -f data/logs/tunnel-watchdog.pid ] || \
+   ! kill -0 "$(cat data/logs/tunnel-watchdog.pid)" 2>/dev/null; then
+  setsid nohup data/bin/tunnel_watchdog.sh \
+    > data/logs/tunnel-watchdog.out 2>&1 < /dev/null &
+  echo $! > data/logs/tunnel-watchdog.pid
+fi
+
 URL=""
 for i in $(seq 1 90); do
   [ -f data/tunnel-url.txt ] && URL=$(cat data/tunnel-url.txt)

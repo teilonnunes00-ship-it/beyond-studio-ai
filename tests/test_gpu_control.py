@@ -127,6 +127,25 @@ class TestGpuControl(unittest.TestCase):
         self.assertEqual(st["comfyui_url"],
                          "https://pod123-8188.proxy.runpod.net")
 
+    def test_start_twice_retry_creates_only_one_pod(self):
+        # Retry do app quando o túnel cai no meio do Ligar: o 2º start
+        # enxerga o Pod já ligando e NÃO cria outro.
+        os.environ["RUNPOD_API_KEY"] = "chave-teste"
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): [Resp(200, {"pods": []}),
+                                  Resp(200, {"pods": [dict(
+                                      POD_ON, status="PROVISIONING",
+                                      runtime=None)]})],
+            ("POST", "/v2/pods"): Resp(201, {"id": "pod123"}),
+        })
+        r1 = gpu_control.start(http=http)
+        r2 = gpu_control.start(http=http)
+        self.assertTrue(r1["ok"] and r2["ok"], (r1, r2))
+        self.assertEqual(r2["pod_id"], "pod123")
+        creates = [c for c in http.calls
+                   if c[0] == "POST" and c[1].endswith("/v2/pods")]
+        self.assertEqual(len(creates), 1)
+
     def test_set_api_key_masked(self):
         r = gpu_control.set_api_key("rpa_1234567890abcdef")
         self.assertTrue(r["ok"])

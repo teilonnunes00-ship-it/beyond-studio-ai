@@ -24,6 +24,7 @@ as instruções para o usuário criar a chave no console.
 """
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -39,6 +40,8 @@ IMAGE = os.getenv(
     "RUNPOD_IMAGE",
     "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04")
 STATE_FILE = config.DATA_DIR / "gpu_state.json"
+# Serializa start/stop: retry do app (túnel caiu no meio) nunca cria 2 Pods.
+_ACTION_LOCK = threading.Lock()
 ENV_FILE = Path(os.getenv("BEYOND_ENV_FILE", config.ROOT / ".env"))
 
 NO_KEY_INSTRUCTIONS = (
@@ -212,7 +215,13 @@ def _action(http, key, pod_id, action):
 
 
 def start(http=None):
-    """Liga: retoma o Pod existente ou cria um novo. Começa a cobrar."""
+    """Liga: retoma o Pod existente ou cria um novo. Começa a cobrar.
+    Idempotente e serializado: repetir (retry do app) retorna o mesmo Pod."""
+    with _ACTION_LOCK:
+        return _start_locked(http)
+
+
+def _start_locked(http=None):
     key = api_key()
     if not key:
         return {"ok": False, "state": "no_key",
@@ -271,6 +280,11 @@ def start(http=None):
 
 def stop(http=None):
     """Desliga (stop). Nunca terminate: volume e modelos ficam."""
+    with _ACTION_LOCK:
+        return _stop_locked(http)
+
+
+def _stop_locked(http=None):
     key = api_key()
     if not key:
         return {"ok": False, "state": "no_key",

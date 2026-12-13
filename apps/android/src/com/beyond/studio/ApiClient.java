@@ -109,7 +109,63 @@ public class ApiClient {
                 + "Confira e-mail/senha e conecte de novo.";
         if (code == 404) return "Não encontrado no servidor (404). " + detail;
         if (code == 409) return detail;
+        if (code >= 502 && code <= 504) return "Conexão com o servidor "
+                + "caiu por um instante (túnel). Toque de novo.";
         return "Servidor respondeu " + code + ": " + detail;
+    }
+
+    /** Avisa a UI a cada nova tentativa (ex.: toast "tentando de novo"). */
+    public interface RetryListener { void onRetry(int attempt, int total); }
+    public RetryListener retryListener;
+
+    private static boolean retryable(Exception e) {
+        if (e instanceof ApiException) {
+            int c = ((ApiException) e).code;
+            return c == 502 || c == 503 || c == 504;
+        }
+        return e instanceof java.io.IOException;
+    }
+
+    /**
+     * Como request(), mas insiste em queda de túnel/rede (502/503/504 ou
+     * IOException): até 5 tentativas em ~30s. Para login, status e
+     * ligar/desligar GPU — o servidor é idempotente nessas ações.
+     */
+    public Object requestResilient(String method, String path, JSONObject body)
+            throws Exception {
+        final int total = 5;
+        final long[] waits = {2000, 4000, 7000, 10000};
+        Exception last = null;
+        for (int attempt = 1; attempt <= total; attempt++) {
+            try {
+                return request(method, path, body);
+            } catch (Exception e) {
+                last = e;
+                if (!retryable(e) || attempt == total) break;
+                if (retryListener != null) {
+                    retryListener.onRetry(attempt + 1, total);
+                }
+                Thread.sleep(waits[attempt - 1]);
+            }
+        }
+        if (last instanceof ApiException
+                && ((ApiException) last).code >= 502) {
+            throw new ApiException(((ApiException) last).code,
+                    "A conexão com o servidor caiu (túnel fora do ar) e "
+                    + "não voltou em 5 tentativas. Espere um minuto e "
+                    + "toque de novo — nada foi cobrado.");
+        }
+        throw last;
+    }
+
+    public JSONObject getObjResilient(String path) throws Exception {
+        return (JSONObject) requestResilient("GET", path, null);
+    }
+
+    public JSONObject postResilient(String path, JSONObject body)
+            throws Exception {
+        return (JSONObject) requestResilient("POST", path,
+                body == null ? new JSONObject() : body);
     }
 
     public JSONObject getObj(String path) throws Exception {
