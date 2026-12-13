@@ -46,12 +46,13 @@ DEFAULT_PRESET = "profissional"
 # Preços RunPod pesquisados em 12 dez 2026 (US$/h). Variam por
 # disponibilidade; o estimador deixa isso explícito.
 GPU_PRICES = {
+    "l40_community": {"label": "L40 Community (padrão)", "usd_per_hour": 0.69},
     "rtx4090_community": {"label": "RTX 4090 Community", "usd_per_hour": 0.34},
     "rtx4090_secure": {"label": "RTX 4090 Secure", "usd_per_hour": 0.89},
     "rtxpro6000_community": {"label": "RTX PRO 6000 96GB Community", "usd_per_hour": 1.69},
     "b300": {"label": "B300", "usd_per_hour": 9.30},
 }
-DEFAULT_GPU = "rtx4090_community"
+DEFAULT_GPU = "l40_community"
 DISK_USD_PER_HOUR = 0.021  # disco de 150 GB medido no Pod de 12 dez 2026
 SCENE_SECONDS = 6  # cenas de ~6 s (mesma conta do roteirista)
 

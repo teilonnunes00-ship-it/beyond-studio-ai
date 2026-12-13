@@ -126,7 +126,7 @@ def run_production(pid):
     preset = prod.get("preset") or "profissional"
     use_keyframe = bool(prod.get("use_keyframe")) or config.KEYFRAME_ENABLED
     workers = len(getattr(engine, "pool", []) or []) or 1
-    est = estimate_cost(len(scenes), preset, prod.get("gpu") or "rtx4090_community", workers)
+    est = estimate_cost(len(scenes), preset, prod.get("gpu") or "l40_community", workers)
     db.event(pid, "Produtor Visual",
              f"Preset {preset} ({get_preset(preset)['label']}), keyframe FLUX: "
              f"{'sim' if use_keyframe else 'não'}, workers: {workers}. "

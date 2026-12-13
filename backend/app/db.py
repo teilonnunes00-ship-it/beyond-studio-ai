@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS productions(
  status TEXT, progress INTEGER DEFAULT 0, stage TEXT, bible_json TEXT,
  output_path TEXT, srt_path TEXT, qc_json TEXT, error TEXT,
  created_at TEXT, updated_at TEXT, preset TEXT DEFAULT 'profissional',
- gpu TEXT DEFAULT 'rtx4090_community', use_keyframe INTEGER DEFAULT 0);
+ gpu TEXT DEFAULT 'l40_community', use_keyframe INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS scenes(
  id TEXT PRIMARY KEY, production_id TEXT, idx INTEGER, sequence_name TEXT,
  title TEXT, location TEXT, action TEXT, narration TEXT, dialogue TEXT,
@@ -54,7 +54,7 @@ def init():
         # Migrações aditivas (bancos antigos continuam funcionando).
         migrations = {
             "productions": {"preset": "TEXT DEFAULT 'profissional'",
-                            "gpu": "TEXT DEFAULT 'rtx4090_community'",
+                            "gpu": "TEXT DEFAULT 'l40_community'",
                             "use_keyframe": "INTEGER DEFAULT 0",
                             # Legendas animadas + textos na tela editáveis
                             "subtitle_style_json": "TEXT",

@@ -2,7 +2,8 @@
 
 O backend local é o "controlador": guarda a RUNPOD_API_KEY (só no .env
 do servidor, nunca logada nem devolvida), cria/retoma um Pod Community
-RTX 4090 (~US$ 0,34/h no catálogo) com volume persistente em /workspace
+L40 (~US$ 0,69/h no catálogo, padrão desde 13 dez 2026) com volume
+persistente em /workspace
 e para o Pod com 1 toque (stop, NUNCA terminate — encerrar apaga o
 volume com modelos e produções).
 
@@ -35,18 +36,18 @@ import httpx
 from . import config
 
 REST_BASE = "https://api.runpod.io/v2"
-POD_NAME = os.getenv("RUNPOD_POD_NAME", "beyond-studio-gpu")
-GPU_TYPE = os.getenv("RUNPOD_GPU_TYPE", "NVIDIA GeForce RTX 4090")
-PRICE_USD_HOUR = float(os.getenv("RUNPOD_PRICE_USD_HOUR", "0.34"))
+POD_NAME = os.getenv("RUNPOD_POD_NAME", "beyond-studio-gpu-l40")
+GPU_TYPE = os.getenv("RUNPOD_GPU_TYPE", "NVIDIA L40")
+PRICE_USD_HOUR = float(os.getenv("RUNPOD_PRICE_USD_HOUR", "0.69"))
 IMAGE = os.getenv(
     "RUNPOD_IMAGE",
     # CUDA 12.4: hosts Community com driver 12.6 recusam imagem
     # cuda12.8 ("unsatisfied condition: cuda>=12.8", visto 13 dez 2026).
     "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04")
-# Cadeia de fallback (pedido do usuário 13 dez 2026): 1ª opção é sempre
-# retomar o Pod RTX 4090 (volume/modelos prontos); se o host estiver sem
-# GPU livre após tentativas curtas, cria Pod Community novo com GPU
-# reserva um pouco mais avançada, nesta ordem. Teto de preço rígido:
+# Cadeia de fallback: 1ª opção é sempre retomar o Pod L40 padrão
+# (pedido do usuário 13 dez 2026; volume/modelos prontos, 48GB); se o
+# host estiver sem GPU livre após tentativas curtas, tenta as reservas
+# nesta ordem (4090 original preservada, nunca apagada). Teto rígido:
 # nada acima de US$ 0,69/h nem Secure sem ok explícito do usuário.
 # Preços Community conferidos no catálogo RunPod em 13 dez 2026; na
 # criação o preço é reconferido no catálogo e acima do teto é pulado.
@@ -57,9 +58,12 @@ IMAGE_BLACKWELL = os.getenv(
     # enxergam a placa.
     "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04")
 GPU_CHAIN = [
-    {"key": "rtx4090", "id": GPU_TYPE, "label": "RTX 4090",
+    {"key": "l40", "id": GPU_TYPE, "label": "L40",
      "price": PRICE_USD_HOUR, "name": POD_NAME, "reserve": False,
      "min_cuda": "12.4", "image": IMAGE},
+    {"key": "rtx4090", "id": "NVIDIA GeForce RTX 4090",
+     "label": "RTX 4090", "price": 0.34, "name": "beyond-studio-gpu",
+     "reserve": True, "min_cuda": "12.4", "image": IMAGE},
     {"key": "rtx5090", "id": "NVIDIA GeForce RTX 5090",
      "label": "RTX 5090", "price": 0.69,
      "name": "beyond-studio-gpu-5090", "reserve": True,
@@ -72,18 +76,13 @@ GPU_CHAIN = [
      "label": "RTX 5000 Ada", "price": 0.49,
      "name": "beyond-studio-gpu-5000ada", "reserve": True,
      "min_cuda": "12.4", "image": IMAGE},
-    # Extras dentro do teto (13 dez 2026: as 3 primeiras reservas
-    # também estavam sem instância Community; L40 48GB é avançada e
-    # 3090 Ti 24GB segura o Wan TI2V-5B).
-    {"key": "l40", "id": "NVIDIA L40", "label": "L40", "price": 0.69,
-     "name": "beyond-studio-gpu-l40", "reserve": True,
-     "min_cuda": "12.4", "image": IMAGE},
+    # 3090 Ti 24GB segura o Wan TI2V-5B (última reserva, mais barata).
     {"key": "rtx3090ti", "id": "NVIDIA GeForce RTX 3090 Ti",
      "label": "RTX 3090 Ti", "price": 0.27,
      "name": "beyond-studio-gpu-3090ti", "reserve": True,
      "min_cuda": "12.4", "image": IMAGE},
 ]
-PRIMARY_ATTEMPTS = 3        # tentativas na 4090 antes da reserva
+PRIMARY_ATTEMPTS = 3        # tentativas na L40 antes da reserva
 PRIMARY_RETRY_SECONDS = 30  # 3 tentativas ≈ 90 s, não 15 min
 STATE_FILE = config.DATA_DIR / "gpu_state.json"
 LOG = logging.getLogger("beyond.gpu")
@@ -323,8 +322,8 @@ def _is_capacity_error(text):
 
 
 def _remember_known(known):
-    """Registra ids dos Pods conhecidos (4090 original continua 1ª
-    opção nas próximas ligações mesmo se a reserva ligar agora)."""
+    """Registra ids dos Pods conhecidos (L40 padrão continua 1ª opção
+    nas próximas ligações mesmo se uma reserva ligar agora)."""
     if not known:
         return
     state = _load_state()
@@ -394,7 +393,7 @@ def _session(state):
 def status(http=None):
     key = api_key()
     state = _load_state()
-    base = {"price_usd_hour": PRICE_USD_HOUR, "gpu": "RTX 4090 Community",
+    base = {"price_usd_hour": PRICE_USD_HOUR, "gpu": "L40 Community",
             "pod_name": POD_NAME, "configured": bool(key),
             "reserve": False, "price_cap_usd_hour": PRICE_CAP_USD_HOUR,
             "gpu_chain": [{"label": _entry_label(e), "price": e["price"],
@@ -418,9 +417,9 @@ def status(http=None):
                 "session_seconds": 0, "session_cost_usd": 0.0,
                 "balance_usd": _balance(http, key),
                 "detail": "GPU desligada. Nenhum Pod do Beyond criado ainda; "
-                          "Ligar cria o Pod Community RTX 4090 com volume "
+                          "Ligar cria o Pod Community L40 com volume "
                           "persistente em /workspace."}
-    # Pod ativo: o que estiver ligado; senão o último usado; senão a 4090.
+    # Pod ativo: o que estiver ligado; senão o último usado; senão a L40.
     pod = None
     for entry in GPU_CHAIN:
         cand = known.get(entry["key"])
@@ -445,7 +444,7 @@ def status(http=None):
     if st == "off" and state.get("stage") in ("starting", "creating") and \
             globals().get("_fallback_thread") is not None and \
             _fallback_thread.is_alive():
-        st = "starting"  # auxiliar na cadeia 4090 -> reserva
+        st = "starting"  # auxiliar na cadeia L40 -> reserva
     elif st == "off" and state.get("stage") == "error":
         st = "error"
     pod_id = pod.get("id")
@@ -574,7 +573,7 @@ def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30,
 
 
 def _chain_round(http=None, primary_attempts_left=2, sleep_s=30):
-    """4090 sem GPU livre -> tenta de novo curto -> reservas em ordem.
+    """L40 sem GPU livre -> tenta de novo curto -> reservas em ordem.
     Para na primeira que ligar; nunca dois Pods ligados ao mesmo tempo
     (a cadeia só avança com o elo anterior recusado/desligado)."""
     key = api_key()
@@ -587,14 +586,14 @@ def _chain_round(http=None, primary_attempts_left=2, sleep_s=30):
             ok, pod_id, price, capacity, detail = _try_entry(
                 http, key, primary, known)
         except Exception:
-            LOG.exception("fallback: tentativa na 4090 falhou")
+            LOG.exception("fallback: tentativa na L40 falhou")
             continue
         if ok:
             return _activate(http, primary, pod_id, price, detail)
         if not capacity:
             break
         _set_stage("starting",
-                   "RTX 4090 sem GPU livre no host; tentando de novo "
+                   "L40 sem GPU livre no host; tentando de novo "
                    f"({attempt + 2}/{PRIMARY_ATTEMPTS})…", 15)
     last_detail = ""
     for entry in GPU_CHAIN[1:]:
@@ -606,8 +605,8 @@ def _chain_round(http=None, primary_attempts_left=2, sleep_s=30):
                         "nas últimas 24h", entry["label"], cand0["id"])
             continue
         _set_stage("starting",
-                   f"RTX 4090 sem GPU livre, tentando reserva mais "
-                   f"avançada: {entry['label']} "
+                   f"L40 sem GPU livre, tentando reserva: "
+                   f"{entry['label']} "
                    f"(US$ {entry['price']:.2f}/h)…", 20)
         try:
             known = _known_pods(http, key)
@@ -627,7 +626,7 @@ def _chain_round(http=None, primary_attempts_left=2, sleep_s=30):
         if ok:
             result = _activate(
                 http, entry, pod_id, price,
-                f"RTX 4090 sem GPU livre; usando reserva mais avançada "
+                f"L40 sem GPU livre; usando reserva "
                 f"{entry['label']} (US$ {price:.2f}/h). " + detail)
             if http is not None:
                 return result
@@ -686,8 +685,7 @@ def _start_fallback():
 
 
 def start(http=None):
-    """Liga pela cadeia: 4090 primeiro; sem GPU livre, reserva mais
-    avançada. Idempotente e serializado: repetir (retry do app) nunca
+    """Liga pela cadeia: L40 primeiro; sem GPU livre, reserva. Idempotente e serializado: repetir (retry do app) nunca
     cria dois Pods nem liga dois ao mesmo tempo."""
     with _ACTION_LOCK:
         return _start_locked(http)
@@ -725,10 +723,10 @@ def _start_locked(http=None):
             return {"ok": False, "state": "error", "stage": "error",
                     "stage_label": STAGES["error"][0],
                     "progress_pct": None, "detail": detail}
-        # Host da 4090 sem GPU livre: cadeia de fallback.
+        # Host da L40 sem GPU livre: cadeia de fallback.
         _set_stage("starting",
-                   "RTX 4090 sem GPU livre no host; tentando de novo e, "
-                   "se não liberar, reserva mais avançada…", 15)
+                   "L40 sem GPU livre no host; tentando de novo e, "
+                   "se não liberar, reserva…", 15)
         if http is not None:  # testes: cadeia síncrona, sem espera
             return _fallback_chain(http=http, primary_attempts_left=2,
                                    sleep_s=0)
@@ -737,10 +735,10 @@ def _start_locked(http=None):
                 **_stage_fields(_load_state(), "starting"),
                 "gpu": _entry_label(primary), "reserve": False,
                 "price_usd_hour": price,
-                "detail": "A RTX 4090 está sem GPU livre neste host. O "
+                "detail": "A L40 está sem GPU livre neste host. O "
                           "auxiliar tenta de novo por ~90 s e, se não "
-                          "liberar, liga uma reserva mais avançada "
-                          "(RTX 5090 US$ 0,69/h). Nada é cobrado "
+                          "liberar, liga uma reserva "
+                          "(RTX 4090 US$ 0,34/h). Nada é cobrado "
                           "enquanto não ligar."}
     except Exception as e:
         return {"ok": False, "state": "error", "detail": str(e)[:300]}

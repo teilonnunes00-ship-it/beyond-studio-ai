@@ -141,7 +141,7 @@
   $("btn-start").addEventListener("click", async () => {
     if (busy) return;
     if (!(await askConfirm("Ligar a GPU começa a cobrar por hora " +
-        "(RTX 4090 US$ 0,34/h; reserva até US$ 0,69/h) até desligar. " +
+        "(L40 padrão US$ 0,69/h; reservas de US$ 0,27 a 0,69/h) até desligar. " +
         "Continuar?"))) return;
     busy = true; saveSettings();
     $("btn-start").disabled = true;

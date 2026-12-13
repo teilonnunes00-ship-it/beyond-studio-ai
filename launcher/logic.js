@@ -29,9 +29,15 @@
   const IMAGE_BLACKWELL =
     "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04";
   // Mesma cadeia/preços/payloads validados em gpu_control.py (13 dez 2026).
+  // L40 é o padrão (pedido do usuário, 13 dez 2026): Pod já instalado
+  // e 48GB de VRAM. Custa US$ 0,69/h (o dobro da 4090); as reservas
+  // seguintes são mais baratas e só entram sem GPU livre na L40.
   const GPU_CHAIN = [
+    { key: "l40", id: "NVIDIA L40", label: "L40", price: 0.69,
+      name: "beyond-studio-gpu-l40", reserve: false,
+      minCuda: "12.4", image: IMAGE },
     { key: "rtx4090", id: "NVIDIA GeForce RTX 4090", label: "RTX 4090",
-      price: 0.34, name: "beyond-studio-gpu", reserve: false,
+      price: 0.34, name: "beyond-studio-gpu", reserve: true,
       minCuda: "12.4", image: IMAGE },
     { key: "rtx5090", id: "NVIDIA GeForce RTX 5090", label: "RTX 5090",
       price: 0.69, name: "beyond-studio-gpu-5090", reserve: true,
@@ -42,9 +48,6 @@
     { key: "rtx5000ada", id: "NVIDIA RTX 5000 Ada Generation",
       label: "RTX 5000 Ada", price: 0.49,
       name: "beyond-studio-gpu-5000ada", reserve: true,
-      minCuda: "12.4", image: IMAGE },
-    { key: "l40", id: "NVIDIA L40", label: "L40", price: 0.69,
-      name: "beyond-studio-gpu-l40", reserve: true,
       minCuda: "12.4", image: IMAGE },
     { key: "rtx3090ti", id: "NVIDIA GeForce RTX 3090 Ti",
       label: "RTX 3090 Ti", price: 0.27,
@@ -223,10 +226,10 @@
       const bal = await balance(key);
       if (!pod) return { state: "off", stage: "off",
         stageLabel: STAGES.off[0], progressPct: 0, podId: null,
-        gpu: "RTX 4090 Community", price: GPU_CHAIN[0].price,
+        gpu: "L40 Community", price: GPU_CHAIN[0].price,
         balance: bal, sessionSeconds: 0, sessionCost: 0,
         detail: "GPU desligada. Ligar cria/retoma o Pod Community " +
-                "RTX 4090 com volume persistente." };
+                "L40 com volume persistente." };
       const entry = entryForPod(pod, known);
       const price = pod.cost || saved.price || entry.price;
       let state = podState(pod);
@@ -440,7 +443,7 @@
           if (r.ok) return activate(key, primary, r.podId, r.price, r.detail, settings);
           if (!r.capacity) break;
         } catch (e) { /* tenta de novo */ }
-        setStage("starting", "RTX 4090 sem GPU livre no host; tentando " +
+        setStage("starting", "L40 sem GPU livre no host; tentando " +
           `de novo (${attempt + 2}/3)…`, 15);
       }
       let lastDetail = "";
@@ -450,8 +453,8 @@
         const cand0 = known0[entry.key];
         const broken = loadState().brokenPods || {};
         if (cand0 && now() - (broken[cand0.id] || 0) < 86400000) continue;
-        setStage("starting", "RTX 4090 sem GPU livre, tentando reserva " +
-          `mais avançada: ${entry.label} (US$ ${entry.price.toFixed(2)}/h)…`, 20);
+        setStage("starting", "L40 sem GPU livre, tentando reserva: " +
+          `${entry.label} (US$ ${entry.price.toFixed(2)}/h)…`, 20);
         let r;
         try {
           const known = knownPods(await listPods(key));
@@ -465,7 +468,7 @@
         } catch (e) { lastDetail = String(e).slice(0, 200); continue; }
         if (r.ok) {
           const result = await activate(key, entry, r.podId, r.price,
-            "RTX 4090 sem GPU livre; usando reserva mais avançada " +
+            "L40 sem GPU livre; usando reserva " +
             `${entry.label} (US$ ${r.price.toFixed(2)}/h). ` + r.detail,
             settings);
           if (result.ok) return result;
@@ -518,8 +521,8 @@
         setStage("error", r.detail);
         return { ok: false, state: "error", detail: r.detail };
       }
-      setStage("starting", "RTX 4090 sem GPU livre no host; tentando de " +
-        "novo e, se não liberar, reserva mais avançada…", 15);
+      setStage("starting", "L40 sem GPU livre no host; tentando de " +
+        "novo e, se não liberar, reserva…", 15);
       // Rodadas enquanto a Community estiver sem capacidade (grátis
       // enquanto não liga). A aba precisa ficar aberta.
       let result = await chainRound(key, settings, 2);
@@ -538,7 +541,7 @@
       const saved = loadState();
       const seconds = saved.startedAt
         ? Math.max(0, Math.floor((now() - saved.startedAt) / 1000)) : 0;
-      const cost = Math.round(seconds / 3600 * (saved.price || 0.34) * 100) / 100;
+      const cost = Math.round(seconds / 3600 * (saved.price || 0.69) * 100) / 100;
       const known = knownPods(await listPods(key));
       const stopped = [];
       for (const entry of GPU_CHAIN) {

@@ -32,8 +32,9 @@ Cloudflare Pages). A GPU só cobra ligada.
   auto-stop funcionar).
 - Saldo, estado, cronômetro e custo acumulado estimado.
 - **LIGAR** com a mesma cadeia validada em `backend/app/gpu_control.py`:
-  RTX 4090 (US$ 0,34/h) → 5090 (0,69) → A6000 (0,33) → 5000 Ada
-  (0,49) → L40 (0,69) → 3090 Ti (0,27). Community, teto rígido de
+  L40 padrão (US$ 0,69/h, pedido do usuário em 13 dez 2026) →
+  RTX 4090 (0,34) → 5090 (0,69) → A6000 (0,33) → 5000 Ada (0,49) →
+  3090 Ti (0,27). Community, teto rígido de
   US$ 0,69/h reconferido no catálogo, volume persistente de 100 GB,
   imagem CUDA 12.4 (12.8 na 5090/Blackwell), mesmos payloads.
 - Etapas com barra %: criando → ligando → instalando a versão forte →

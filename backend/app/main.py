@@ -49,14 +49,14 @@ class ProductionIn(BaseModel):
     title: str; idea: str; script: str = ""; style: str = "cinematografico"
     aspect: str = "16:9"; duration_minutes: float = Field(default=5, ge=0.1, le=30)
     engine: str = "local_preview"; preset: str = "profissional"
-    gpu: str = "rtx4090_community"; use_keyframe: bool = False
+    gpu: str = "l40_community"; use_keyframe: bool = False
     # Legendas animadas + textos na tela já na geração
     subtitle_style: dict = {}
     opening_title: str = ""; final_cta: str = ""
     screen_texts: list = []
 class EstimateIn(BaseModel):
     duration_minutes: float = Field(default=5, ge=0.1, le=30)
-    preset: str = "profissional"; gpu: str = "rtx4090_community"; workers: int = 1
+    preset: str = "profissional"; gpu: str = "l40_community"; workers: int = 1
     scenes: int = 0
 
 # ---- saúde / motores ----

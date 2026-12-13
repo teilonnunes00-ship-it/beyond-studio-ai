@@ -34,8 +34,12 @@ const noSleep = async () => {};
 const execOk = { status: 200, body: { stdout: "ok INSTALADO ENV_OK SYNC_OK SUBINDO" } };
 
 test("cadeia e teto iguais ao gpu_control.py", () => {
+  // L40 é o padrão (13 dez 2026); 4090 virou 1ª reserva
   assert.deepEqual(L.GPU_CHAIN.map((e) => e.label),
-    ["RTX 4090", "RTX 5090", "RTX A6000", "RTX 5000 Ada", "L40", "RTX 3090 Ti"]);
+    ["L40", "RTX 4090", "RTX 5090", "RTX A6000", "RTX 5000 Ada", "RTX 3090 Ti"]);
+  assert.equal(L.GPU_CHAIN[0].reserve, false);
+  assert.equal(L.GPU_CHAIN[0].name, "beyond-studio-gpu-l40");
+  assert.ok(L.GPU_CHAIN.slice(1).every((e) => e.reserve));
   assert.equal(L.PRICE_CAP_USD_HOUR, 0.69);
   assert.ok(L.GPU_CHAIN.every((e) => e.price <= 0.69));
   const body = L.createPodBody(L.GPU_CHAIN[0]);
@@ -43,7 +47,7 @@ test("cadeia e teto iguais ao gpu_control.py", () => {
   assert.equal(body.gpu.minCudaVersion, "12.4");
   assert.deepEqual(body.mounts, { persistent: { size: 100, path: "/workspace" } });
   assert.ok(body.image.includes("cuda12.4"));
-  assert.ok(L.createPodBody(L.GPU_CHAIN[1]).image.includes("cuda12.8"));
+  assert.ok(L.createPodBody(L.GPU_CHAIN[2]).image.includes("cuda12.8"));
 });
 
 test("erro de capacidade reconhecido", () => {
@@ -68,12 +72,12 @@ test("status: saldo, pod desligado, sem terminate em lugar nenhum", async () => 
   assert.ok(calls.every((c) => c.url.startsWith("https://api.runpod.io/v2")));
 });
 
-test("ligar: 4090 sem GPU livre cai para a reserva e instala via exec", async () => {
+test("ligar: L40 sem GPU livre cai para a reserva 4090 e instala via exec", async () => {
   let created = null;
   let entrypointUp = false;
   const { fetchFn, calls } = mockFetch([
     ["/catalog/gpus", { status: 200, body: [
-      { id: "NVIDIA GeForce RTX 5090", price: { community: 0.69 } }] }],
+      { id: "NVIDIA GeForce RTX 4090", price: { community: 0.34 } }] }],
     ["/exec", (url, init) => {
       const cmd = JSON.parse(init.body).command[2];
       // Pod novo: health só responde depois do entrypoint subir
@@ -87,15 +91,15 @@ test("ligar: 4090 sem GPU livre cai para a reserva e instala via exec", async ()
       if (cmd.includes("test -d /workspace/ComfyUI")) return { status: 200, body: { stdout: "OK" } };
       return execOk;
     }],
-    ["/pods/p4090/action", { status: 400, body:
+    ["/pods/pl40/action", { status: 400, body:
       '{"detail":"There are not enough free GPUs on the host machine"}' }],
     ["/pods", (url, init) => {
       if ((init.method || "GET") === "POST") {
         created = JSON.parse(init.body);
-        return { status: 201, body: { id: "p5090" } };
+        return { status: 201, body: { id: "p4090" } };
       }
       return { status: 200, body: [
-        { id: "p4090", name: "beyond-studio-gpu", status: "EXITED", cost: 0.34 }] };
+        { id: "pl40", name: "beyond-studio-gpu-l40", status: "EXITED", cost: 0.69 }] };
     }],
   ]);
   const stages = [];
@@ -105,9 +109,9 @@ test("ligar: 4090 sem GPU livre cai para a reserva e instala via exec", async ()
   const r = await launcher.start("rpa_teste",
     { adminEmail: "teilon@beyond.local", adminPassword: "x" });
   assert.equal(r.ok, true);
-  assert.equal(r.podId, "p5090");
-  assert.match(r.gpu, /RTX 5090 reserva/);
-  assert.equal(created.gpu.id, "NVIDIA GeForce RTX 5090");
+  assert.equal(r.podId, "p4090");
+  assert.match(r.gpu, /RTX 4090 reserva/);
+  assert.equal(created.gpu.id, "NVIDIA GeForce RTX 4090");
   assert.equal(created.cloud, "COMMUNITY");
   // pacote baixado do hosting estático, nunca de túnel/controlador
   const execCmds = calls.filter((c) => c.url.includes("/exec"))
@@ -122,6 +126,7 @@ test("preço acima do teto é pulado, nunca cria Pod caro", async () => {
   let entrypointUp = false;
   const { fetchFn, calls } = mockFetch([
     ["/catalog/gpus", { status: 200, body: [
+      { id: "NVIDIA GeForce RTX 4090", price: { community: 0.99 } },
       { id: "NVIDIA GeForce RTX 5090", price: { community: 0.99 } },
       { id: "NVIDIA RTX A6000", price: { community: 0.33 } }] }],
     ["/exec", (url, init) => {
@@ -137,11 +142,11 @@ test("preço acima do teto é pulado, nunca cria Pod caro", async () => {
       if (cmd.includes("test -d /workspace/ComfyUI")) return { status: 200, body: { stdout: "OK" } };
       return execOk;
     }],
-    ["/pods/p4090/action", { status: 400, body: "not enough free gpus" }],
+    ["/pods/pl40/action", { status: 400, body: "not enough free gpus" }],
     ["/pods", (url, init) => (init.method || "GET") === "POST"
       ? { status: 201, body: { id: "pa6000" } }
       : { status: 200, body: [
-          { id: "p4090", name: "beyond-studio-gpu", status: "EXITED" }] }],
+          { id: "pl40", name: "beyond-studio-gpu-l40", status: "EXITED" }] }],
   ]);
   const launcher = L.createLauncher({ fetch: fetchFn, sleep: noSleep,
     storage: memStorage(), packageUrl: "https://exemplo.test/beyond-studio-ai.zip" });
