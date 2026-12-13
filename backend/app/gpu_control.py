@@ -140,7 +140,8 @@ def _balance(http, key):
                               headers=_headers(key))
         if r.status_code == 200:
             data = r.json()
-            for field in ("balance", "clientBalance", "amount"):
+            for field in ("balanceAmount", "balance", "clientBalance",
+                          "amount"):
                 if isinstance(data.get(field), (int, float)):
                     return data[field]
     except Exception:
