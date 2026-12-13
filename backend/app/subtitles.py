@@ -1,0 +1,351 @@
+"""Legendas animadas + textos na tela (ASS/libass via FFmpeg).
+
+Modelos (presets) de legenda queimada no vídeo:
+- karaoke: palavra a palavra com destaque (tags \\k do ASS)
+- pop: grupos curtos entrando com zoom (\\t + \\fscx/\\fscy)
+- typewriter: máquina de escrever (prefixo crescente + cursor)
+- cinematografico: frase elegante, caixa baixa, fade suave
+- bold_viral: fonte pesada, caixa alta, contorno forte, palavra-chave colorida
+- neon_caixa: caixa semitransparente + brilho (BorderStyle 3 + \\blur)
+
+Timings palavra a palavra: distribuídos proporcionalmente ao tamanho das
+palavras dentro da duração da cena (estimativa — sem alinhamento forçado).
+Com BEYOND_WHISPER_WORDS=1 e faster-whisper + modelo local disponíveis,
+tenta usar word timestamps do Whisper sobre o áudio final; se a contagem
+de palavras divergir muito do roteiro, volta para a estimativa.
+
+Textos na tela: lista persistida na produção
+[{text, start, end, position, preset, kind}] — título de abertura, CTA
+final, nome de personagem, gancho etc. Editáveis sem regenerar cenas:
+basta re-renderizar a montagem (concat + queima ASS).
+"""
+import os, re, subprocess
+from pathlib import Path
+from . import config
+
+FONTS_DIR = config.ROOT / "assets" / "fonts"
+
+# Fontes livres (OFL) empacotadas em assets/fonts + fontes do sistema.
+FONTS = [
+    {"family": "Anton", "label": "Anton (impacto)", "source": "Google Fonts OFL"},
+    {"family": "Archivo Black", "label": "Archivo Black (pesada)", "source": "Google Fonts OFL"},
+    {"family": "Bebas Neue", "label": "Bebas Neue (alta/estreita)", "source": "Google Fonts OFL"},
+    {"family": "Montserrat", "label": "Montserrat", "source": "Google Fonts OFL"},
+    {"family": "Poppins", "label": "Poppins SemiBold", "source": "Google Fonts OFL"},
+    {"family": "Playfair Display", "label": "Playfair Display (elegante)", "source": "Google Fonts OFL"},
+    {"family": "Noto Sans", "label": "Noto Sans (sistema)", "source": "sistema"},
+    {"family": "DejaVu Sans", "label": "DejaVu Sans (sistema)", "source": "sistema"},
+]
+_FONT_FAMILIES = {f["family"] for f in FONTS}
+
+SIZES = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (960, 960)}
+
+PRESETS = {
+    "karaoke": {
+        "label": "Karaokê palavra a palavra",
+        "description": "Cada palavra acende na cor de destaque conforme a narração avança.",
+        "font": "Montserrat", "size": 54, "color": "#FFFFFF",
+        "highlight": "#FFD23C", "outline_color": "#000000", "outline": 4,
+        "shadow": 1, "position": "bottom", "margin_v": 150,
+        "animation": True, "speed": 1.0, "bold": True, "uppercase": False,
+    },
+    "pop": {
+        "label": "Pop (zoom por grupo)",
+        "description": "Grupos curtos de palavras entram com zoom elástico.",
+        "font": "Poppins", "size": 58, "color": "#FFFFFF",
+        "highlight": "#FF5C39", "outline_color": "#000000", "outline": 4,
+        "shadow": 1, "position": "bottom", "margin_v": 170,
+        "animation": True, "speed": 1.0, "bold": True, "uppercase": False,
+    },
+    "typewriter": {
+        "label": "Máquina de escrever",
+        "description": "Texto digitado palavra a palavra com cursor.",
+        "font": "DejaVu Sans", "size": 46, "color": "#E8F6FF",
+        "highlight": "#7CFC9A", "outline_color": "#000000", "outline": 3,
+        "shadow": 0, "position": "bottom", "margin_v": 140,
+        "animation": True, "speed": 1.0, "bold": False, "uppercase": False,
+    },
+    "cinematografico": {
+        "label": "Cinematográfico",
+        "description": "Frase elegante em caixa baixa com fade suave, cara de filme.",
+        "font": "Playfair Display", "size": 48, "color": "#F5EFE0",
+        "highlight": "#E8C97A", "outline_color": "#000000", "outline": 2,
+        "shadow": 1, "position": "bottom", "margin_v": 110,
+        "animation": True, "speed": 1.0, "bold": False, "uppercase": False,
+        "lowercase": True,
+    },
+    "bold_viral": {
+        "label": "Bold viral (reels)",
+        "description": "Fonte pesada em caixa alta, contorno forte e palavra-chave colorida.",
+        "font": "Anton", "size": 64, "color": "#FFFFFF",
+        "highlight": "#FFD23C", "outline_color": "#000000", "outline": 6,
+        "shadow": 2, "position": "center", "margin_v": 0,
+        "animation": True, "speed": 1.0, "bold": False, "uppercase": True,
+    },
+    "neon_caixa": {
+        "label": "Caixa neon",
+        "description": "Caixa semitransparente atrás do texto com brilho neon.",
+        "font": "Bebas Neue", "size": 58, "color": "#E6FBFF",
+        "highlight": "#00E5FF", "outline_color": "#062A33", "outline": 3,
+        "shadow": 0, "position": "bottom", "margin_v": 150,
+        "animation": True, "speed": 1.0, "bold": False, "uppercase": True,
+        "box": True,
+    },
+}
+
+POSITIONS = {"top": 8, "center": 5, "bottom": 2}  # alinhamentos ASS (numpad)
+
+
+def default_style(preset="karaoke"):
+    base = dict(PRESETS.get(preset) or PRESETS["karaoke"])
+    base["preset"] = preset if preset in PRESETS else "karaoke"
+    base["enabled"] = True
+    return base
+
+
+def normalize_style(raw):
+    """Mescla o estilo salvo/enviado sobre o preset, validando valores."""
+    raw = raw or {}
+    preset = raw.get("preset") if raw.get("preset") in PRESETS else "karaoke"
+    style = default_style(preset)
+    for key in ("font", "color", "highlight", "outline_color", "position"):
+        if raw.get(key):
+            style[key] = raw[key]
+    if style["font"] not in _FONT_FAMILIES:
+        style["font"] = PRESETS[preset]["font"]
+    if style["position"] not in POSITIONS:
+        style["position"] = "bottom"
+    for key, lo, hi in (("size", 24, 110), ("outline", 0, 10), ("shadow", 0, 6),
+                        ("margin_v", 0, 600)):
+        try:
+            style[key] = max(lo, min(hi, int(raw.get(key, style[key]))))
+        except (TypeError, ValueError):
+            pass
+    try:
+        style["speed"] = max(0.4, min(2.5, float(raw.get("speed", style["speed"]))))
+    except (TypeError, ValueError):
+        pass
+    for key in ("animation", "enabled", "bold", "uppercase"):
+        if key in raw:
+            style[key] = bool(raw[key])
+    for key in ("color", "highlight", "outline_color"):
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(style[key])):
+            style[key] = PRESETS[preset][key]
+    return style
+
+
+def normalize_screen_texts(raw):
+    out = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "")).strip()[:160]
+        if not text:
+            continue
+        try:
+            start = max(0.0, float(item.get("start", 0)))
+            end = float(item.get("end", start + 3))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            end = start + 3
+        out.append({
+            "text": text, "start": round(start, 2), "end": round(end, 2),
+            "position": item.get("position") if item.get("position") in POSITIONS else "top",
+            "preset": item.get("preset") if item.get("preset") in PRESETS else "bold_viral",
+            "kind": str(item.get("kind", "texto"))[:24],
+        })
+    return out[:40]
+
+
+def word_timings(text, start, duration):
+    """Distribui a duração da fala entre as palavras (proporcional ao
+    tamanho). Retorna [(palavra, início, fim)]. Estimativa documentada."""
+    words = text.split()
+    if not words or duration <= 0:
+        return []
+    weights = [len(w) + 2 for w in words]
+    total = sum(weights)
+    out, t = [], start
+    for word, weight in zip(words, weights):
+        span = duration * weight / total
+        out.append((word, t, t + span))
+        t += span
+    return out
+
+
+def _ass_color(hex_color, alpha=0):
+    h = hex_color.lstrip("#")
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def _ts(seconds):
+    cs = int(round(max(0.0, seconds) * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _escape(text):
+    return (text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+            .replace("\r", "").replace("\n", "\\N"))
+
+
+def _style_line(name, style, play_w, scale=1.0, position=None):
+    preset = PRESETS[style["preset"]]
+    size = int(style["size"] * scale * play_w / 720)
+    # Karaokê: Primary = cor após acender (destaque), Secondary = antes.
+    if style["preset"] == "karaoke":
+        primary, secondary = style["highlight"], style["color"]
+    else:
+        primary, secondary = style["color"], style["highlight"]
+    border_style = 3 if preset.get("box") else 1
+    back = _ass_color(style["outline_color"], alpha=0x66 if preset.get("box") else 0x80)
+    align = POSITIONS[position or style["position"]]
+    margin_v = int(style["margin_v"] * play_w / 720)
+    if align == 5:
+        margin_v = 0
+    return (f"Style: {name},{style['font']},{size},"
+            f"{_ass_color(primary)},{_ass_color(secondary)},"
+            f"{_ass_color(style['outline_color'])},{back},"
+            f"{-1 if style.get('bold') else 0},0,0,0,100,100,0,0,"
+            f"{border_style},{style['outline']},{style['shadow']},{align},"
+            f"40,40,{margin_v},1")
+
+
+def _chunks(words, size=3):
+    return [words[i:i + size] for i in range(0, len(words), size)]
+
+
+def _caption_events(scenes, style):
+    """Eventos ASS das falas (narração/diálogo) cena a cena."""
+    events, t = [], 0.0
+    preset = style["preset"]
+    anim = style.get("animation", True)
+    speed = style.get("speed", 1.0)
+    for scene in scenes:
+        dur = float(scene.get("duration_seconds") or 0)
+        text = (scene.get("dialogue") or scene.get("narration") or "").strip()
+        if text and dur > 0:
+            if PRESETS[preset].get("lowercase"):
+                text = text.lower()
+            if style.get("uppercase"):
+                text = text.upper()
+            timings = word_timings(text, t, dur)
+            if preset == "karaoke" and anim:
+                # grupos de até 6 palavras: legenda legível, sem parede de texto
+                for group in _chunks(timings, 6):
+                    body = "".join(
+                        f"{{\\k{max(1, int(round((end - ini) * 100)))}}}{_escape(w)} "
+                        for w, ini, end in group).strip()
+                    events.append((group[0][1], group[-1][2], "Legenda", body))
+            elif preset == "typewriter" and anim:
+                for group in _chunks(timings, 8):
+                    words = [w for w, _, _ in group]
+                    for i, (w, ini, end) in enumerate(group):
+                        prefix = _escape(" ".join(words[:i + 1]))
+                        events.append((ini, end if i < len(group) - 1 else group[-1][2],
+                                       "Legenda", prefix + "{\\c" +
+                                       _ass_color(style["highlight"]) + "}▌"))
+            elif preset in ("pop", "bold_viral") and anim:
+                for group in _chunks(timings, 3):
+                    ini, end = group[0][1], group[-1][2]
+                    if preset == "bold_viral":
+                        longest = max(group, key=lambda x: len(x[0]))[0]
+                        body = " ".join(
+                            ("{\\c" + _ass_color(style["highlight"]) + "}" +
+                             _escape(w) + "{\\r}") if w == longest else _escape(w)
+                            for w, _, _ in group)
+                        tag = "{\\fscx70\\fscy70\\t(0,%d,\\fscx100\\fscy100)}" % int(140 / speed)
+                    else:
+                        body = " ".join(_escape(w) for w, _, _ in group)
+                        tag = ("{\\fscx55\\fscy55\\t(0,%d,\\fscx108\\fscy108)"
+                               "\\t(%d,%d,\\fscx100\\fscy100)}"
+                               % (int(150 / speed), int(150 / speed), int(260 / speed)))
+                    events.append((ini, end, "Legenda", tag + body))
+            else:
+                fade = int(260 / speed) if anim else 0
+                tag = f"{{\\fad({fade},{fade})}}" if fade else ""
+                if preset == "neon_caixa" and anim:
+                    tag += "{\\blur2}"
+                for group in _chunks(timings, 8):
+                    body = " ".join(_escape(w) for w, _, _ in group)
+                    events.append((group[0][1], group[-1][2], "Legenda", tag + body))
+        t += dur
+    return events, t
+
+
+def build_ass(scenes, style, screen_texts=None, aspect="9:16",
+              opening_title="", final_cta=""):
+    """Monta o arquivo ASS completo (legendas + textos na tela)."""
+    style = normalize_style(style)
+    play_w, play_h = SIZES.get(aspect, SIZES["9:16"])
+    events, total = _caption_events(scenes, style)
+    texts = normalize_screen_texts(screen_texts)
+    if opening_title:
+        texts.insert(0, {"text": opening_title, "start": 0.2,
+                         "end": min(3.2, total or 3.2), "position": "top",
+                         "preset": "bold_viral", "kind": "titulo"})
+    if final_cta and total > 1:
+        texts.append({"text": final_cta, "start": max(0.0, total - 3.2),
+                      "end": total, "position": "bottom",
+                      "preset": "bold_viral", "kind": "cta"})
+    screen_styles = {}
+    for item in texts:
+        key = (item["preset"], item["position"])
+        if key not in screen_styles:
+            name = f"Tela{len(screen_styles) + 1}"
+            sub = normalize_style({**style, "preset": item["preset"],
+                                   "position": item["position"]})
+            screen_styles[key] = (name, sub)
+        name, _ = screen_styles[key]
+        text = item["text"].upper() if PRESETS[item["preset"]].get("uppercase") \
+            or item["kind"] in ("titulo", "cta") else item["text"]
+        tag = "{\\fad(200,200)\\fscx70\\fscy70\\t(0,220,\\fscx100\\fscy100)}" \
+            if style.get("animation", True) else ""
+        events.append((item["start"], item["end"], name, tag + _escape(text)))
+    lines = [
+        "[Script Info]", "Title: Beyond Studio AI", "ScriptType: v4.00+",
+        f"PlayResX: {play_w}", f"PlayResY: {play_h}", "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+        "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+        _style_line("Legenda", style, play_w),
+    ]
+    for name, sub in screen_styles.values():
+        lines.append(_style_line(name, sub, play_w, scale=1.35,
+                                 position=sub["position"]))
+    lines += ["", "[Events]",
+              "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
+              "MarginV, Effect, Text"]
+    for ini, end, name, body in sorted(events, key=lambda e: e[0]):
+        lines.append(f"Dialogue: 0,{_ts(ini)},{_ts(end)},{name},,0,0,0,,{body}")
+    return "\n".join(lines) + "\n"
+
+
+def burn_ass(video_in: Path, ass_path: Path, video_out: Path):
+    """Queima o ASS no vídeo (libass), copiando o áudio sem recodificar."""
+    ass = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
+    fonts = str(FONTS_DIR.resolve()).replace("\\", "/").replace(":", "\\:")
+    vf = f"ass='{ass}':fontsdir='{fonts}'"
+    r = subprocess.run(
+        [config.FFMPEG, "-y", "-i", str(video_in), "-vf", vf,
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-c:a", "copy", "-movflags", "+faststart", str(video_out)],
+        capture_output=True, text=True)
+    if r.returncode != 0 or not Path(video_out).exists():
+        raise RuntimeError(f"Queima de legendas FFmpeg falhou: {r.stderr[-800:]}")
+    return video_out
+
+
+def catalog():
+    return {"presets": [{"id": k, "label": v["label"],
+                         "description": v["description"],
+                         "defaults": normalize_style({"preset": k})}
+                        for k, v in PRESETS.items()],
+            "fonts": FONTS, "positions": list(POSITIONS)}

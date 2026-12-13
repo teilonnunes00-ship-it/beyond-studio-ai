@@ -159,3 +159,30 @@ Limitações honestas: sem chave, o catálogo de vídeo é Wikimedia+NASA+Intern
 que a narração, o áudio é cortado (mais longa = silêncio no fim) — prefira
 duração ≥ fala; a pré-visualização do recorte usa o arquivo original do
 banco, o enquadramento final é crop central no formato da produção.
+
+## Legendas animadas e textos na tela
+
+Seis modelos de legenda queimada (ASS/libass via FFmpeg), editáveis no
+editor da produção pronta e já na criação (título de abertura, CTA final
+e modelo de legenda entram na geração):
+
+- **Karaokê** palavra a palavra (destaque acende com a narração)
+- **Pop** — grupos curtos com zoom elástico
+- **Máquina de escrever** — texto digitado com cursor
+- **Cinematográfico** — frase elegante, caixa baixa, fade
+- **Bold viral** — fonte pesada, caixa alta, palavra-chave colorida
+- **Caixa neon** — caixa semitransparente + brilho
+
+No painel **Legendas animadas e textos na tela**: modelo, fonte (Anton,
+Archivo Black, Bebas Neue, Montserrat, Poppins, Playfair Display — Google
+Fonts OFL em `assets/fonts/` — mais Noto/DejaVu do sistema), tamanho, cores
+(texto/destaque/contorno), contorno, sombra, posição (topo/centro/baixo),
+margem, animação liga/desliga e velocidade, com **prévia ao vivo sobre o
+player**. Textos livres por tempo (título, nome de personagem, CTA) têm
+entrada/saída e posição próprias. Aplicar re-renderiza só a queima ASS
+sobre a base sem legenda (`final_base.mp4`) — sem regenerar cenas e sem
+empilhar legenda sobre legenda.
+
+Limitações honestas: o timing palavra a palavra é estimado pela duração
+da cena (proporcional ao tamanho das palavras), sem alinhamento forçado
+com a voz; a prévia no navegador simula o estilo, o render final é o ASS.

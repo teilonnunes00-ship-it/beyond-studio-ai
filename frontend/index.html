@@ -177,6 +177,26 @@
               <label class="muted small"><input type="checkbox" id="useKeyframe">
                 Keyframe FLUX por cena (consistência; requer sessão GPU validada)</label>
             </div>
+            <div class="field">
+              <label for="subtitlePreset">Legenda animada (queimada na geração)</label>
+              <select id="subtitlePreset">
+                <option value="karaoke" selected>Karaokê palavra a palavra</option>
+                <option value="pop">Pop (zoom por grupo)</option>
+                <option value="typewriter">Máquina de escrever</option>
+                <option value="cinematografico">Cinematográfico</option>
+                <option value="bold_viral">Bold viral (reels)</option>
+                <option value="neon_caixa">Caixa neon</option>
+                <option value="">Sem legenda queimada</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="openingTitle">Título de abertura na tela (opcional)</label>
+              <input id="openingTitle" maxlength="160" placeholder="Ex.: NUNCA DESAFIE UM ARIANO">
+            </div>
+            <div class="field">
+              <label for="finalCta">CTA final na tela (opcional)</label>
+              <input id="finalCta" maxlength="160" placeholder="Ex.: Comenta CHAMA e segue a página">
+            </div>
           </div>
         </fieldset>
 
@@ -222,7 +242,10 @@
           <div id="progressBar"></div>
         </div>
         <p id="detailStage" class="muted"></p>
-        <video id="player" controls playsinline class="hidden"></video>
+        <div class="player-wrap">
+          <video id="player" controls playsinline class="hidden"></video>
+          <div id="captionPreview" class="caption-preview hidden" aria-hidden="true"></div>
+        </div>
         <div class="row wrap">
           <button type="button" id="downloadBtn" class="btn primary hidden">Baixar MP4</button>
           <button type="button" id="srtBtn" class="btn ghost hidden">Legendas .srt</button>
@@ -242,6 +265,72 @@
           </div>
           <p id="timelineInfo" class="muted small" aria-live="polite"></p>
           <div id="sceneDetail" class="scene-detail hidden"></div>
+
+          <div id="captionPanel" class="caption-panel">
+            <h5>Legendas animadas e textos na tela</h5>
+            <p class="muted small">Escolha o modelo, ajuste fonte/cores/posição e veja a
+              prévia sobre o player. Aplicar re-renderiza só a legenda sobre o vídeo
+              pronto — sem regenerar cenas.</p>
+            <div class="row wrap">
+              <div class="field"><label for="capPreset">Modelo</label>
+                <select id="capPreset"></select></div>
+              <div class="field"><label for="capFont">Fonte</label>
+                <select id="capFont"></select></div>
+              <div class="field"><label for="capSize">Tamanho</label>
+                <input id="capSize" type="range" min="24" max="110" step="2"></div>
+              <div class="field"><label for="capColor">Cor do texto</label>
+                <input id="capColor" type="color"></div>
+              <div class="field"><label for="capHighlight">Cor de destaque</label>
+                <input id="capHighlight" type="color"></div>
+              <div class="field"><label for="capOutlineColor">Cor do contorno</label>
+                <input id="capOutlineColor" type="color"></div>
+              <div class="field"><label for="capOutline">Contorno</label>
+                <input id="capOutline" type="range" min="0" max="10" step="1"></div>
+              <div class="field"><label for="capShadow">Sombra</label>
+                <input id="capShadow" type="range" min="0" max="6" step="1"></div>
+              <div class="field"><label for="capPosition">Posição</label>
+                <select id="capPosition">
+                  <option value="top">Topo</option>
+                  <option value="center">Centro</option>
+                  <option value="bottom">Baixo</option>
+                </select></div>
+              <div class="field"><label for="capMargin">Margem vertical</label>
+                <input id="capMargin" type="range" min="0" max="600" step="10"></div>
+              <div class="field"><label for="capSpeed">Velocidade da animação</label>
+                <input id="capSpeed" type="range" min="0.4" max="2.5" step="0.1"></div>
+              <label class="muted small"><input type="checkbox" id="capAnimation" checked>
+                Animação ligada</label>
+              <label class="muted small"><input type="checkbox" id="capEnabled" checked>
+                Legenda ligada</label>
+            </div>
+            <div class="row wrap">
+              <div class="field grow"><label for="capOpening">Título de abertura</label>
+                <input id="capOpening" maxlength="160"></div>
+              <div class="field grow"><label for="capCta">CTA final</label>
+                <input id="capCta" maxlength="160"></div>
+            </div>
+            <h5>Textos livres na tela</h5>
+            <div id="screenTextsList"></div>
+            <div class="row wrap">
+              <div class="field grow"><label for="stText">Texto</label>
+                <input id="stText" maxlength="160" placeholder="Ex.: Caio, 23 — Áries"></div>
+              <div class="field"><label for="stStart">Entra aos (s)</label>
+                <input id="stStart" type="number" min="0" step="0.5" value="0"></div>
+              <div class="field"><label for="stEnd">Sai aos (s)</label>
+                <input id="stEnd" type="number" min="0" step="0.5" value="3"></div>
+              <div class="field"><label for="stPosition">Posição</label>
+                <select id="stPosition">
+                  <option value="top">Topo</option>
+                  <option value="center">Centro</option>
+                  <option value="bottom">Baixo</option>
+                </select></div>
+              <button type="button" id="stAddBtn" class="btn ghost">Adicionar texto</button>
+            </div>
+            <div class="row wrap">
+              <button type="button" id="capApplyBtn" class="btn primary">Aplicar legendas e textos</button>
+              <span id="capMsg" class="muted small" aria-live="polite"></span>
+            </div>
+          </div>
 
           <div id="replacePanel" class="replace-panel hidden">
             <h5>1 · Buscar vídeo no banco livre</h5>

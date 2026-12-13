@@ -214,3 +214,16 @@ def enqueue_edit(pid, fn, *args, **kwargs):
 
     threading.Thread(target=_run, daemon=True, name=f"beyond-edit-{pid[:6]}").start()
     return True
+
+
+def rerender_only(pid):
+    """Re-monta o final com o estilo de legenda/textos atuais (sem trocar
+    cena): assemble() concatena a base e queima o ASS novo."""
+    prod = db.one("SELECT * FROM productions WHERE id=?", (pid,))
+    if not prod:
+        raise ValueError("Produção não encontrada")
+    output, qc = _rerender(pid, prod)
+    db.event(pid, "Editor",
+             f"Legendas/textos re-renderizados: {qc['duration_seconds']}s, "
+             f"{qc['width']}×{qc['height']}.")
+    return {"output_path": str(output), "qc": qc, "timeline": timeline(pid)}

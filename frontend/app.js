@@ -501,6 +501,10 @@ $('createForm').onsubmit = async e => {
         duration_minutes: DURATIONS[Number($('durationRange').value)],
         engine: $('engine').value, preset: $('preset').value,
         gpu: $('gpu').value, use_keyframe: $('useKeyframe').checked,
+        subtitle_style: $('subtitlePreset').value
+          ? { preset: $('subtitlePreset').value, enabled: true } : {},
+        opening_title: $('openingTitle').value.trim(),
+        final_cta: $('finalCta').value.trim(),
       }),
     });
     toast('Produção "' + title + '" na fila. A equipe já está trabalhando.', 'success');
@@ -638,6 +642,7 @@ async function refreshDetail() {
     : '';
 
   renderEditor(p);
+  loadCaptionPanel(p);
 
   const grid = $('sceneGrid');
   grid.replaceChildren();
@@ -1025,3 +1030,169 @@ addCharacter({
 });
 setAuthMode('login');
 showApp();
+
+
+/* ---------- legendas animadas + textos na tela ---------- */
+let captionCatalog = null;
+let captionLoadedFor = '';
+let screenTexts = [];
+
+async function ensureCaptionCatalog() {
+  if (captionCatalog) return captionCatalog;
+  captionCatalog = await api('/api/subtitle-presets');
+  const presetSel = $('capPreset');
+  presetSel.replaceChildren();
+  for (const pr of captionCatalog.presets) {
+    const opt = el('option', null, pr.label);
+    opt.value = pr.id;
+    presetSel.appendChild(opt);
+  }
+  const fontSel = $('capFont');
+  fontSel.replaceChildren();
+  for (const f of captionCatalog.fonts) {
+    const opt = el('option', null, f.label);
+    opt.value = f.family;
+    fontSel.appendChild(opt);
+  }
+  return captionCatalog;
+}
+
+function captionStyleFromForm() {
+  return {
+    preset: $('capPreset').value, font: $('capFont').value,
+    size: Number($('capSize').value), color: $('capColor').value,
+    highlight: $('capHighlight').value,
+    outline_color: $('capOutlineColor').value,
+    outline: Number($('capOutline').value),
+    shadow: Number($('capShadow').value),
+    position: $('capPosition').value,
+    margin_v: Number($('capMargin').value),
+    speed: Number($('capSpeed').value),
+    animation: $('capAnimation').checked,
+    enabled: $('capEnabled').checked,
+  };
+}
+
+function applyStyleToForm(style) {
+  $('capPreset').value = style.preset;
+  $('capFont').value = style.font;
+  $('capSize').value = style.size;
+  $('capColor').value = style.color;
+  $('capHighlight').value = style.highlight;
+  $('capOutlineColor').value = style.outline_color;
+  $('capOutline').value = style.outline;
+  $('capShadow').value = style.shadow;
+  $('capPosition').value = style.position;
+  $('capMargin').value = style.margin_v;
+  $('capSpeed').value = style.speed;
+  $('capAnimation').checked = style.animation !== false;
+  $('capEnabled').checked = style.enabled !== false;
+  updateCaptionPreview();
+}
+
+function updateCaptionPreview() {
+  const box = $('captionPreview');
+  if (!$('capEnabled').checked) { box.classList.add('hidden'); return; }
+  const st = captionStyleFromForm();
+  const sample = st.preset === 'bold_viral' || st.preset === 'neon_caixa'
+    ? 'NUNCA DESAFIE UM ARIANO' : 'A chama que acompanha você';
+  box.replaceChildren();
+  const words = sample.split(' ');
+  words.forEach((w, i) => {
+    const span = el('span', null, w + ' ');
+    if (i === Math.floor(words.length / 2)) span.style.color = st.highlight;
+    box.appendChild(span);
+  });
+  box.style.fontFamily = "'" + st.font + "', sans-serif";
+  box.style.fontSize = Math.max(14, st.size * 0.55) + 'px';
+  box.style.color = st.color;
+  box.style.top = st.position === 'top' ? '6%' : st.position === 'center' ? '44%' : 'auto';
+  box.style.bottom = st.position === 'bottom' ? '10%' : 'auto';
+  box.style.background = st.preset === 'neon_caixa' ? 'rgba(0,20,28,.55)' : 'transparent';
+  box.classList.remove('hidden');
+}
+
+function renderScreenTexts() {
+  const list = $('screenTextsList');
+  list.replaceChildren();
+  screenTexts.forEach((item, i) => {
+    const row = el('div', 'screen-text-row');
+    row.appendChild(el('span', null,
+      '"' + item.text + '" · ' + item.start + 's→' + item.end + 's · ' + item.position));
+    const del = el('button', 'btn ghost small-btn', 'Remover');
+    del.type = 'button';
+    del.onclick = () => { screenTexts.splice(i, 1); renderScreenTexts(); };
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+  if (!screenTexts.length) {
+    list.appendChild(el('p', 'muted small',
+      'Nenhum texto livre. Adicione título, nome de personagem ou CTA com tempo de entrada e saída.'));
+  }
+}
+
+async function loadCaptionPanel(p) {
+  if (!p || p.status !== 'done' || captionLoadedFor === p.id) return;
+  captionLoadedFor = p.id;
+  try {
+    await ensureCaptionCatalog();
+    const data = await api('/api/productions/' + p.id + '/subtitle-style');
+    applyStyleToForm(data.style);
+    screenTexts = data.screen_texts || [];
+    $('capOpening').value = data.opening_title || '';
+    $('capCta').value = data.final_cta || '';
+    renderScreenTexts();
+  } catch (err) {
+    $('capMsg').textContent = 'Erro ao carregar legendas: ' + err.message;
+  }
+}
+
+['capPreset', 'capFont', 'capSize', 'capColor', 'capHighlight',
+ 'capOutlineColor', 'capOutline', 'capShadow', 'capPosition', 'capMargin',
+ 'capSpeed', 'capAnimation', 'capEnabled'].forEach(id => {
+  $(id).addEventListener('input', () => {
+    if (id === 'capPreset' && captionCatalog) {
+      const preset = captionCatalog.presets.find(pr => pr.id === $('capPreset').value);
+      if (preset) applyStyleToForm({ ...preset.defaults, enabled: $('capEnabled').checked });
+    }
+    updateCaptionPreview();
+  });
+});
+
+$('stAddBtn').addEventListener('click', () => {
+  const text = $('stText').value.trim();
+  if (!text) { toast('Escreva o texto primeiro.', 'error'); return; }
+  screenTexts.push({
+    text, start: Number($('stStart').value) || 0,
+    end: Number($('stEnd').value) || 3,
+    position: $('stPosition').value, preset: $('capPreset').value, kind: 'texto',
+  });
+  $('stText').value = '';
+  renderScreenTexts();
+});
+
+$('capApplyBtn').addEventListener('click', async () => {
+  if (!currentId) return;
+  $('capApplyBtn').disabled = true;
+  $('capMsg').textContent = 'Aplicando e re-renderizando…';
+  try {
+    const data = await api('/api/productions/' + currentId + '/subtitle-style', {
+      method: 'PUT',
+      body: JSON.stringify({
+        style: captionStyleFromForm(), screen_texts: screenTexts,
+        opening_title: $('capOpening').value.trim(),
+        final_cta: $('capCta').value.trim(), apply: true,
+      }),
+    });
+    $('capMsg').textContent = data.status === 'rendering'
+      ? 'Re-renderizando com o novo estilo — acompanhe no diário.'
+      : 'Estilo salvo.';
+    editorSignature = '';
+    captionLoadedFor = '';
+    openProduction(currentId);
+  } catch (err) {
+    $('capMsg').textContent = 'Erro: ' + err.message;
+  } finally {
+    $('capApplyBtn').disabled = false;
+  }
+});

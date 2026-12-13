@@ -7,7 +7,7 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import agents, config, db
+from . import agents, config, db, subtitles
 from .engines import ENGINES
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -143,8 +143,14 @@ def run_production(pid):
     def _one(scene):
         nonlocal done_count
         db.update("scenes", scene["id"], {"status": "generating", "error": None})
-        result = engine.generate_clip(scene, characters, prod["aspect"], workdir,
-                                      preset=preset, use_keyframe=use_keyframe)
+        style = subtitles.normalize_style(db.loads(prod.get("subtitle_style_json"), None)) \
+            if prod.get("subtitle_style_json") else None
+        result = engine.generate_clip(
+            scene, characters, prod["aspect"], workdir,
+            preset=preset, use_keyframe=use_keyframe,
+            # Com legenda ASS ativa, o previz não queima a legenda no
+            # keyframe (evita legenda dupla); a queima é na montagem.
+            burn_caption=not (style and style.get("enabled")))
         db.update("scenes", scene["id"], {"status": "done",
                   "clip_path": result["clip_path"],
                   "keyframe_path": result.get("keyframe_path")})
@@ -195,19 +201,40 @@ def run_production(pid):
         db.event(pid, "Sistema", f"Auto-stop RunPod: {stop['detail']}")
 
 def assemble(pid, prod):
+    """Concatena as cenas (final_base.mp4, sem legenda) e, se houver estilo
+    de legenda/textos na tela, queima o ASS por cima -> final.mp4.
+    Guardar a base sem legenda permite trocar o estilo e re-renderizar
+    sem empilhar legendas."""
     scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
     workdir = config.STORAGE_DIR / pid
+    workdir.mkdir(parents=True, exist_ok=True)
     list_file = workdir / "concat.txt"
     list_file.write_text("".join(f"file '{Path(s['clip_path']).resolve()}'\n" for s in scenes))
-    output = workdir / "final.mp4"
+    base = workdir / "final_base.mp4"
     r = subprocess.run([config.FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output)],
+                        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(base)],
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
     srt = workdir / "final.srt"
     srt.write_text(make_srt(scenes), encoding="utf-8")
+    output = workdir / "final.mp4"
+    style = subtitles.normalize_style(db.loads(prod.get("subtitle_style_json"), None)) \
+        if prod.get("subtitle_style_json") else None
+    texts = subtitles.normalize_screen_texts(db.loads(prod.get("screen_texts_json"), []))
+    opening = (prod.get("opening_title") or "").strip()
+    cta = (prod.get("final_cta") or "").strip()
+    if (style and style.get("enabled")) or texts or opening or cta:
+        ass = workdir / "legendas.ass"
+        ass.write_text(subtitles.build_ass(
+            scenes, style or subtitles.default_style(), texts,
+            aspect=prod.get("aspect", "9:16"),
+            opening_title=opening, final_cta=cta), encoding="utf-8")
+        subtitles.burn_ass(base, ass, output)
+    else:
+        import shutil
+        shutil.copyfile(base, output)
     return output, srt
 
 def _ts(seconds):

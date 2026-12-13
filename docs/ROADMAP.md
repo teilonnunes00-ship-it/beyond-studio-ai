@@ -53,3 +53,12 @@ Exemplo real: `data/editor-teste-substituicao.mp4` (cena 2 trocada por
 "Ocean surface waves 09" CC0, recorte 5s→4s, total 30s→28s).
 Próximo: arrastar bordas na timeline, múltiplas trocas em lote, Pexels/Pixabay
 com chave do usuário para catálogo maior.
+
+## Legendas animadas + textos na tela ✅ (13 dez 2026, sem GPU)
+6 modelos ASS (karaokê, pop, typewriter, cinematográfico, bold viral,
+caixa neon), fontes OFL empacotadas, painel editável com prévia sobre o
+player, textos livres com entrada/saída/posição, título de abertura e CTA
+final já na criação, re-render sem regenerar cenas (base sem legenda
+guardada). Exemplos: `data/legenda-karaoke.mp4`, `data/legenda-bold_viral.mp4`,
+`data/legenda-neon_caixa.mp4`. Próximo: word timestamps do Whisper como
+padrão quando houver voz, arrastar textos na tela, presets por canal.

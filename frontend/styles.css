@@ -308,3 +308,15 @@ input[type=color]{padding:.2rem;height:2.6rem;cursor:pointer}
 .replace-panel h5{margin:1rem 0 .5rem}
 .trim-preview{width:min(320px,100%);aspect-ratio:9/16;max-height:420px;background:#000;
   border-radius:12px;object-fit:contain}
+
+/* legendas animadas: prévia sobre o player + painel */
+.player-wrap { position: relative; }
+.caption-preview {
+  position: absolute; left: 6%; right: 6%; text-align: center;
+  pointer-events: none; font-weight: 700; line-height: 1.15;
+  text-shadow: 2px 2px 0 #000, -2px 2px 0 #000, 2px -2px 0 #000, -2px -2px 0 #000;
+  z-index: 3;
+}
+.caption-panel { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
+.caption-panel input[type="color"] { width: 52px; height: 34px; padding: 2px; }
+.screen-text-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }

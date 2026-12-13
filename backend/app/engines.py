@@ -348,7 +348,7 @@ def _draw_flame(d, cx, cy, scale, scene_idx):
                fill=(140, 52, 20, 255), width=6)
     return cy - size
 
-def make_keyframe(scene, characters, aspect, out_path: Path):
+def make_keyframe(scene, characters, aspect, out_path: Path, burn_caption=True):
     from PIL import ImageFilter
     w, h = SIZES.get(aspect, SIZES["16:9"])
     top, bottom, accent = _palette(scene["location"] + scene.get("sequence_name", ""))
@@ -451,7 +451,7 @@ def make_keyframe(scene, characters, aspect, out_path: Path):
 
     # legenda (narração/diálogo)
     text = (scene.get("dialogue") or scene.get("narration") or "").strip()
-    if text:
+    if text and burn_caption:
         sf = _font(max(18, int(min(w, h) * 0.034)))
         lines = textwrap.wrap(text, width=max(20, int(w * 0.78 / (sf.size * 0.52))))[:3]
         band_h = len(lines) * int(sf.size * 1.35) + 30
@@ -553,11 +553,12 @@ class LocalPreviewEngine:
         return {"engine": self.name, "available": True,
                 "detail": "Pillow + FFmpeg; storyboard animado com câmera, música e legendas"}
 
-    def generate_clip(self, scene, characters, aspect, workdir: Path, preset=None, use_keyframe=False):
+    def generate_clip(self, scene, characters, aspect, workdir: Path, preset=None, use_keyframe=False, burn_caption=True):
         w, h = SIZES.get(aspect, SIZES["16:9"])
         duration = float(scene["duration_seconds"])
         keyframe = make_keyframe(scene, characters, aspect,
-                                 workdir / f"scene_{scene['idx']:03d}.jpg")
+                                 workdir / f"scene_{scene['idx']:03d}.jpg",
+                                 burn_caption=burn_caption)
         audio, has_voice = make_audio(scene, duration, workdir / f"scene_{scene['idx']:03d}.wav")
         clip = workdir / f"scene_{scene['idx']:03d}.mp4"
         frames = max(24, int(duration * 24))
@@ -769,7 +770,9 @@ class ComfyUIEngine:
         raise RuntimeError("ComfyUI concluiu sem arquivo de vídeo na saída do workflow")
 
     def generate_clip(self, scene, characters, aspect, workdir: Path,
-                      preset=None, use_keyframe=False):
+                      preset=None, use_keyframe=False, burn_caption=True):
+        # Clipes de difusão não têm legenda queimada: burn_caption é
+        # aplicado na montagem (ASS), não aqui.
         errors = []
         for worker in self.pool.ordered():
             if not worker.health():

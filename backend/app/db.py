@@ -55,7 +55,12 @@ def init():
         migrations = {
             "productions": {"preset": "TEXT DEFAULT 'profissional'",
                             "gpu": "TEXT DEFAULT 'rtx4090_community'",
-                            "use_keyframe": "INTEGER DEFAULT 0"},
+                            "use_keyframe": "INTEGER DEFAULT 0",
+                            # Legendas animadas + textos na tela editáveis
+                            "subtitle_style_json": "TEXT",
+                            "screen_texts_json": "TEXT",
+                            "opening_title": "TEXT DEFAULT ''",
+                            "final_cta": "TEXT DEFAULT ''"},
             "characters": {"reference_image": "TEXT DEFAULT ''"},
             # Editor de timeline: origem da cena + backup p/ desfazer troca
             "scenes": {"origin": "TEXT DEFAULT 'generated'",

@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, editor, pipeline, runpod_client, stock
+from . import agents, auth, config, db, editor, pipeline, runpod_client, stock, subtitles
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -35,6 +35,10 @@ class ProductionIn(BaseModel):
     aspect: str = "16:9"; duration_minutes: float = Field(default=5, ge=0.1, le=30)
     engine: str = "local_preview"; preset: str = "profissional"
     gpu: str = "rtx4090_community"; use_keyframe: bool = False
+    # Legendas animadas + textos na tela já na geração
+    subtitle_style: dict = {}
+    opening_title: str = ""; final_cta: str = ""
+    screen_texts: list = []
 class EstimateIn(BaseModel):
     duration_minutes: float = Field(default=5, ge=0.1, le=30)
     preset: str = "profissional"; gpu: str = "rtx4090_community"; workers: int = 1
@@ -160,6 +164,11 @@ def create_production(project_id: str, data: ProductionIn, user=Depends(auth.cur
             "duration_seconds": int(round(data.duration_minutes * 60)),
             "engine": data.engine, "preset": data.preset, "gpu": data.gpu,
             "use_keyframe": int(data.use_keyframe),
+            "subtitle_style_json": db.dumps(subtitles.normalize_style(data.subtitle_style))
+                                   if data.subtitle_style else None,
+            "screen_texts_json": db.dumps(subtitles.normalize_screen_texts(data.screen_texts)),
+            "opening_title": data.opening_title[:160],
+            "final_cta": data.final_cta[:160],
             "status": "queued", "progress": 0,
             "stage": "Na fila", "bible_json": None, "output_path": None,
             "srt_path": None, "qc_json": None, "error": None,
@@ -262,7 +271,7 @@ def video(pid: str, user=Depends(auth.current_user)):
                         filename=f"{prod['title']}.mp4")
 
 @app.get("/api/productions/{pid}/subtitles")
-def subtitles(pid: str, user=Depends(auth.current_user)):
+def download_subtitles(pid: str, user=Depends(auth.current_user)):
     prod = _own_production(pid, user)
     if not prod.get("srt_path") or not Path(prod["srt_path"]).exists():
         raise HTTPException(404, "Legendas ainda não estão prontas")
@@ -275,6 +284,54 @@ def keyframe(pid: str, scene_id: str, user=Depends(auth.current_user)):
     if not scene or not scene.get("keyframe_path") or not Path(scene["keyframe_path"]).exists():
         raise HTTPException(404, "Keyframe não encontrado")
     return FileResponse(scene["keyframe_path"], media_type="image/jpeg")
+
+# ---- legendas animadas + textos na tela ----
+class SubtitleStyleIn(BaseModel):
+    style: dict = {}
+    screen_texts: list = []
+    opening_title: str = ""; final_cta: str = ""
+    apply: bool = True
+
+@app.get("/api/subtitle-presets")
+def subtitle_presets():
+    """Modelos de legenda animada + fontes livres disponíveis."""
+    return subtitles.catalog()
+
+@app.get("/api/productions/{pid}/subtitle-style")
+def get_subtitle_style(pid: str, user=Depends(auth.current_user)):
+    prod = _own_production(pid, user)
+    return {"style": subtitles.normalize_style(
+                db.loads(prod.get("subtitle_style_json"), None)),
+            "screen_texts": subtitles.normalize_screen_texts(
+                db.loads(prod.get("screen_texts_json"), [])),
+            "opening_title": prod.get("opening_title") or "",
+            "final_cta": prod.get("final_cta") or ""}
+
+@app.put("/api/productions/{pid}/subtitle-style")
+def put_subtitle_style(pid: str, data: SubtitleStyleIn,
+                       user=Depends(auth.current_user)):
+    """Salva estilo/textos e (opcional) re-renderiza queimando o ASS novo
+    sobre a base sem legenda — sem regenerar cenas."""
+    prod = _own_production(pid, user)
+    style = subtitles.normalize_style(data.style)
+    texts = subtitles.normalize_screen_texts(data.screen_texts)
+    db.update("productions", pid, {
+        "subtitle_style_json": db.dumps(style),
+        "screen_texts_json": db.dumps(texts),
+        "opening_title": data.opening_title[:160],
+        "final_cta": data.final_cta[:160], "updated_at": db.now()})
+    db.event(pid, "Editor",
+             f"Legenda '{style['preset']}' ({style['font']}, {style['size']}px, "
+             f"{style['position']}) e {len(texts)} texto(s) na tela salvos.")
+    if not data.apply:
+        return {"status": "saved", "style": style, "screen_texts": texts}
+    if not prod.get("output_path"):
+        return {"status": "saved", "style": style, "screen_texts": texts,
+                "note": "Vídeo ainda não gerado: estilo entra na geração."}
+    started = editor.enqueue_edit(pid, editor.rerender_only)
+    if not started:
+        raise HTTPException(409, "Já existe uma edição em andamento nesta produção")
+    return {"status": "rendering", "style": style, "screen_texts": texts}
 
 # interface web (servida pelo próprio backend no MVP)
 app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")
