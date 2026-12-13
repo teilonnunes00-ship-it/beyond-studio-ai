@@ -81,7 +81,8 @@ class TestGpuControl(unittest.TestCase):
         body = create[2]
         self.assertEqual(body["cloud"], "COMMUNITY")
         self.assertEqual(body["gpu"], {"id": "NVIDIA GeForce RTX 4090",
-                                       "count": 1})
+                                       "count": 1,
+                                       "minCudaVersion": "12.4"})
         self.assertEqual(body["mounts"]["persistent"],
                          {"size": 100, "path": "/workspace"})
         self.assertIn("8000/http", body["ports"])
@@ -145,6 +146,26 @@ class TestGpuControl(unittest.TestCase):
         creates = [c for c in http.calls
                    if c[0] == "POST" and c[1].endswith("/v2/pods")]
         self.assertEqual(len(creates), 1)
+
+    def test_status_has_stage_fields_for_app_helper(self):
+        os.environ["RUNPOD_API_KEY"] = "chave-teste"
+        http = FakeHTTP({("GET", "/v2/pods"): Resp(200, {"pods": []}),
+                         ("GET", "/billing/balance"): BALANCE})
+        st = gpu_control.status(http=http)
+        self.assertEqual(st["stage"], "off")
+        self.assertEqual(st["progress_pct"], 0)
+        self.assertIn("desligada", st["stage_label"])
+
+    def test_create_400_returns_stage_error(self):
+        os.environ["RUNPOD_API_KEY"] = "chave-teste"
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": []}),
+            ("POST", "/v2/pods"): Resp(400, text='{"detail":"bad args"}'),
+        })
+        r = gpu_control.start(http=http)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["stage"], "error")
+        self.assertIn("400", r["detail"])
 
     def test_set_api_key_masked(self):
         r = gpu_control.set_api_key("rpa_1234567890abcdef")

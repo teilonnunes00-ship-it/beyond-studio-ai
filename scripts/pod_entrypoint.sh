@@ -8,9 +8,13 @@ cd /workspace/beyond-studio-ai || { echo "projeto não está no volume"; sleep i
 mkdir -p data/logs
 
 # ComfyUI (instalado pelo deploy_pod.sh no volume)
+export PATH="/workspace/bin:$PATH"
 COMFYUI_DIR="${COMFYUI_DIR:-/workspace/ComfyUI}"
-if [ -d "$COMFYUI_DIR" ] && ! pgrep -f "main.py.*8188" >/dev/null; then
-  (cd "$COMFYUI_DIR" && nohup python3 main.py --listen 0.0.0.0 --port 8188 \
+# venv do ComfyUI no volume: torch 2.8 sobrevive a stop/start
+COMFY_PY=/workspace/comfy-venv/bin/python
+[ -x "$COMFY_PY" ] || COMFY_PY=python3
+if [ -d "$COMFYUI_DIR" ] && ! pgrep -f "[m]ain.py.*8188" >/dev/null; then
+  (cd "$COMFYUI_DIR" && nohup "$COMFY_PY" main.py --listen 0.0.0.0 --port 8188 \
      > /workspace/beyond-studio-ai/data/logs/comfyui.log 2>&1 &)
   echo "ComfyUI subindo na 8188"
 fi

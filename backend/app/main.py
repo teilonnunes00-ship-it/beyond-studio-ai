@@ -374,6 +374,20 @@ def gpu_start(user=Depends(auth.current_user)):
 def gpu_stop(user=Depends(auth.current_user)):
     return gpu_control.stop()
 
+@app.get("/api/gpu/package")
+def gpu_package(token: str = ""):
+    """Zip do projeto para o Pod baixar na 1ª instalação (token do
+    servidor; sem token, 403). Nunca inclui .env/chaves."""
+    import secrets as _secrets
+    if not token or not _secrets.compare_digest(
+            token, gpu_control.package_token()):
+        raise HTTPException(403, "token inválido")
+    zip_path = ROOT.parent / "beyond-studio-ai.zip"
+    if not zip_path.exists():
+        raise HTTPException(404, "pacote não gerado")
+    return FileResponse(zip_path, filename="beyond-studio-ai.zip")
+
+
 @app.post("/api/gpu/api-key")
 def gpu_api_key(data: GpuKeyIn, user=Depends(auth.current_user)):
     """Grava a chave do RunPod só no .env do servidor (mascarada)."""
