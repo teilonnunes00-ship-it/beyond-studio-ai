@@ -42,11 +42,11 @@ class FakeHTTP:
 
 
 POD_OFF = {"id": "pod123", "name": "beyond-studio-gpu",
-           "desiredStatus": "EXITED", "costPerHr": 0.34}
+           "status": "EXITED", "cost": 0.34, "runtime": None}
 POD_ON = {"id": "pod123", "name": "beyond-studio-gpu",
-          "desiredStatus": "RUNNING", "costPerHr": 0.34,
+          "status": "RUNNING", "cost": 0.34,
           "runtime": {"uptimeInSeconds": 60}}
-BALANCE = Resp(200, {"data": {"myself": {"clientBalance": 9.15}}})
+BALANCE = Resp(403, {"detail": "this token does not grant billing:read"})
 
 
 class TestGpuControl(unittest.TestCase):
@@ -69,8 +69,8 @@ class TestGpuControl(unittest.TestCase):
     def test_start_creates_community_pod_with_volume(self):
         os.environ["RUNPOD_API_KEY"] = "chave-teste"
         http = FakeHTTP({
-            ("GET", "/pods"): Resp(200, []),
-            ("POST", "/pods"): Resp(201, {"id": "novo1"}),
+            ("GET", "/v2/pods"): Resp(200, {"pods": []}),
+            ("POST", "/v2/pods"): Resp(201, {"id": "novo1"}),
         })
         r = gpu_control.start(http=http)
         self.assertTrue(r["ok"], r)
@@ -79,9 +79,11 @@ class TestGpuControl(unittest.TestCase):
                          "https://novo1-8000.proxy.runpod.net")
         create = [c for c in http.calls if c[0] == "POST"][0]
         body = create[2]
-        self.assertEqual(body["cloudType"], "COMMUNITY")
-        self.assertEqual(body["gpuTypeIds"], ["NVIDIA GeForce RTX 4090"])
-        self.assertEqual(body["volumeMountPath"], "/workspace")
+        self.assertEqual(body["cloud"], "COMMUNITY")
+        self.assertEqual(body["gpu"], {"id": "NVIDIA GeForce RTX 4090",
+                                       "count": 1})
+        self.assertEqual(body["mounts"]["persistent"],
+                         {"size": 100, "path": "/workspace"})
         self.assertIn("8000/http", body["ports"])
         self.assertIn("8188/http", body["ports"])
         self.assertEqual(gpu_control._load_state()["pod_id"], "novo1")
@@ -90,22 +92,23 @@ class TestGpuControl(unittest.TestCase):
         os.environ["RUNPOD_API_KEY"] = "chave-teste"
         gpu_control._save_state({"pod_id": "pod123"})
         http = FakeHTTP({
-            ("GET", "/pods/pod123"): Resp(200, POD_OFF),
-            ("POST", "/pods/pod123/start"): Resp(200, POD_ON),
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF]}),
+            ("POST", "/v2/pods/pod123/action"): Resp(200, POD_ON),
         })
         r = gpu_control.start(http=http)
         self.assertTrue(r["ok"], r)
+        self.assertEqual([c[2].get("action") for c in http.calls
+                          if c[0] == "POST"], ["start"])
 
         http2 = FakeHTTP({
-            ("GET", "/pods/pod123"): Resp(200, POD_ON),
-            ("POST", "/pods/pod123/stop"): Resp(200, POD_OFF),
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_ON]}),
+            ("POST", "/v2/pods/pod123/action"): Resp(200, POD_OFF),
         })
         r = gpu_control.stop(http=http2)
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["state"], "off")
-        urls = [c[1] for c in http2.calls]
-        self.assertTrue(any(u.endswith("/stop") for u in urls))
-        self.assertFalse(any("terminate" in u for u in urls))
+        actions = [c[2].get("action") for c in http2.calls if c[0] == "POST"]
+        self.assertEqual(actions, ["stop"])
 
     def test_status_ready_with_balance_and_session_cost(self):
         os.environ["RUNPOD_API_KEY"] = "chave-teste"
@@ -113,14 +116,14 @@ class TestGpuControl(unittest.TestCase):
         gpu_control._save_state({"pod_id": "pod123",
                                  "started_at": time.time() - 3600})
         http = FakeHTTP({
-            ("GET", "/pods/pod123"): Resp(200, POD_ON),
-            ("POST", "graphql"): BALANCE,
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_ON]}),
+            ("GET", "/billing/balance"): BALANCE,
         })
         st = gpu_control.status(http=http)
         self.assertEqual(st["state"], "ready")
-        self.assertEqual(st["balance_usd"], 9.15)
+        self.assertIsNone(st["balance_usd"])  # chave sem billing:read
         self.assertGreaterEqual(st["session_seconds"], 3590)
-        self.assertAlmostEqual(st["session_cost_usd"], 0.35, places=2)
+        self.assertAlmostEqual(st["session_cost_usd"], 0.34, places=2)
         self.assertEqual(st["comfyui_url"],
                          "https://pod123-8188.proxy.runpod.net")
 

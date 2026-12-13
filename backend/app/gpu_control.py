@@ -2,15 +2,22 @@
 
 O backend local é o "controlador": guarda a RUNPOD_API_KEY (só no .env
 do servidor, nunca logada nem devolvida), cria/retoma um Pod Community
-RTX 4090 (~US$ 0,34–0,35/h) com volume persistente em /workspace e para
-o Pod com 1 toque (stop, NUNCA terminate — encerrar apaga o volume com
-modelos e produções).
+RTX 4090 (~US$ 0,34/h no catálogo) com volume persistente em /workspace
+e para o Pod com 1 toque (stop, NUNCA terminate — encerrar apaga o
+volume com modelos e produções).
 
-API RunPod (docs conferidas em 13 dez 2026): REST v1 em
-https://rest.runpod.io/v1 (Bearer), GraphQL em
-https://api.runpod.io/graphql para saldo. Proxy HTTP do Pod:
-https://{podId}-{porta}.proxy.runpod.net — é assim que o app Android
-descobre a URL da "versão forte" (backend completo rodando no Pod).
+API RunPod (verificado ao vivo em 13 dez 2026 nesta VM):
+- REST v2 em https://api.runpod.io/v2 (Bearer) — é o que a chave
+  restrita do usuário autoriza (pods:read/write + catalog:read).
+  GET /v2/pods, POST /v2/pods, POST /v2/pods/{id}/action
+  {"action": "start"|"stop"}.
+- REST v1 (rest.runpod.io) foi aposentada e o host nem responde pelo
+  proxy desta VM; GraphQL (api.runpod.io/graphql) retorna 401 para a
+  chave restrita (acesso GraphQL é uma permissão separada, não dada).
+- Saldo (/v2/billing/balance) exige billing:read, que a chave não tem:
+  balance_usd volta None e o app mostra o custo da sessão estimado.
+- Proxy HTTP do Pod: https://{podId}-{porta}.proxy.runpod.net — é
+  assim que o app Android descobre a URL da "versão forte".
 
 Sem RUNPOD_API_KEY nada é chamado: status retorna estado "no_key" com
 as instruções para o usuário criar a chave no console.
@@ -24,11 +31,10 @@ import httpx
 
 from . import config
 
-REST_BASE = "https://rest.runpod.io/v1"
-GRAPHQL_URL = "https://api.runpod.io/graphql"
+REST_BASE = "https://api.runpod.io/v2"
 POD_NAME = os.getenv("RUNPOD_POD_NAME", "beyond-studio-gpu")
 GPU_TYPE = os.getenv("RUNPOD_GPU_TYPE", "NVIDIA GeForce RTX 4090")
-PRICE_USD_HOUR = float(os.getenv("RUNPOD_PRICE_USD_HOUR", "0.35"))
+PRICE_USD_HOUR = float(os.getenv("RUNPOD_PRICE_USD_HOUR", "0.34"))
 IMAGE = os.getenv(
     "RUNPOD_IMAGE",
     "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04")
@@ -51,9 +57,12 @@ def _client(http):
     if http:
         return http
     # trust_env=False: NO_PROXY desta VM traz "[::1]" e quebra o parser
-    # do httpx ("Invalid port: ':1]'"). Proxy de saída vai explícito.
+    # do httpx ("Invalid port: ':1]'"). Proxy de saída vai explícito e
+    # o verify usa o CA do proxy TLS (SSL_CERT_FILE).
     proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY") or None
-    return httpx.Client(timeout=30, trust_env=False, proxy=proxy)
+    verify = os.getenv("SSL_CERT_FILE") or True
+    return httpx.Client(timeout=30, trust_env=False, proxy=proxy,
+                        verify=verify)
 
 
 def api_key():
@@ -92,21 +101,23 @@ def set_api_key(key):
             "masked": key[:4] + "…" + key[-2:]}
 
 
-def _find_pod(http, key):
-    """Pod pelo id salvo ou pelo nome conhecido."""
-    state = _load_state()
-    client = _client(http)
-    pod_id = state.get("pod_id") or os.getenv("RUNPOD_POD_ID", "")
-    if pod_id:
-        r = client.get(f"{REST_BASE}/pods/{pod_id}", headers=_headers(key))
-        if r.status_code == 200:
-            return r.json()
-    r = client.get(f"{REST_BASE}/pods", headers=_headers(key))
+def _list_pods(http, key):
+    r = _client(http).get(f"{REST_BASE}/pods", headers=_headers(key))
     if r.status_code != 200:
         raise RuntimeError(f"RunPod respondeu {r.status_code}: {r.text[:200]}")
-    pods = r.json()
-    if isinstance(pods, dict):
-        pods = pods.get("pods") or pods.get("data") or []
+    data = r.json()
+    if isinstance(data, dict):
+        return data.get("pods") or []
+    return data or []
+
+
+def _find_pod(http, key):
+    """Pod pelo id salvo ou pelo nome conhecido (nunca outro Pod)."""
+    pods = _list_pods(http, key)
+    pod_id = _load_state().get("pod_id") or os.getenv("RUNPOD_POD_ID", "")
+    for pod in pods:
+        if pod_id and pod.get("id") == pod_id:
+            return pod
     for pod in pods:
         if pod.get("name") == POD_NAME:
             return pod
@@ -114,22 +125,31 @@ def _find_pod(http, key):
 
 
 def _balance(http, key):
+    """Saldo se a chave tiver billing:read; senão None (sem erro)."""
     try:
-        r = _client(http).post(
-            GRAPHQL_URL,
-            json={"query": "query { myself { clientBalance } }"},
-            headers=_headers(key))
+        r = _client(http).get(f"{REST_BASE}/billing/balance",
+                              headers=_headers(key))
         if r.status_code == 200:
-            return r.json()["data"]["myself"]["clientBalance"]
+            data = r.json()
+            for field in ("balance", "clientBalance", "amount"):
+                if isinstance(data.get(field), (int, float)):
+                    return data[field]
     except Exception:
         pass
     return None
 
 
-def _session(state, pod):
+def _pod_state(pod):
+    st = (pod.get("status") or "").upper()
+    if st == "RUNNING":
+        return "ready" if pod.get("runtime") else "starting"
+    if st in ("PROVISIONING", "STARTING", "RESTARTING"):
+        return "starting"
+    return "off"  # EXITED, ERROR, TERMINATED, desconhecido
+
+
+def _session(state):
     started = state.get("started_at")
-    if not started and pod and pod.get("lastStartedAt"):
-        started = None  # formato da API varia; usa só o registro local
     if not started:
         return 0, 0.0
     seconds = max(0, int(time.time() - started))
@@ -152,29 +172,20 @@ def status(http=None):
                 "pod_id": None, "pod_url": None, "comfyui_url": None,
                 "session_seconds": 0, "session_cost_usd": 0.0,
                 "balance_usd": None}
-    state = _load_state()
     if not pod:
         return {**base, "state": "off", "pod_id": None, "pod_url": None,
                 "comfyui_url": None, "session_seconds": 0,
                 "session_cost_usd": 0.0, "balance_usd": _balance(http, key),
-                "detail": "Nenhum Pod criado ainda; Ligar cria o Pod Community "
-                          "com volume persistente em /workspace."}
-    desired = (pod.get("desiredStatus") or "").upper()
-    runtime = pod.get("runtime") or {}
-    if desired == "RUNNING" and runtime:
-        st = "ready"
-    elif desired == "RUNNING":
-        st = "starting"
-    elif desired in ("EXITED", "STOPPED", "TERMINATED"):
-        st = "off"
-    else:
-        st = "starting"
-    seconds, cost = _session(state, pod) if st in ("ready", "starting") else (0, 0.0)
+                "detail": "GPU desligada. Nenhum Pod do Beyond criado ainda; "
+                          "Ligar cria o Pod Community RTX 4090 com volume "
+                          "persistente em /workspace."}
+    st = _pod_state(pod)
+    seconds, cost = _session(_load_state()) if st in ("ready", "starting") else (0, 0.0)
     pod_id = pod.get("id")
     return {**base, "state": st, "pod_id": pod_id,
             "pod_url": f"https://{pod_id}-8000.proxy.runpod.net" if pod_id else None,
             "comfyui_url": f"https://{pod_id}-8188.proxy.runpod.net" if pod_id else None,
-            "cost_per_hr": pod.get("costPerHr") or PRICE_USD_HOUR,
+            "cost_per_hr": pod.get("cost") or PRICE_USD_HOUR,
             "session_seconds": seconds, "session_cost_usd": cost,
             "balance_usd": _balance(http, key),
             "detail": {"ready": "GPU ligada e pronta.",
@@ -184,21 +195,25 @@ def status(http=None):
                               "custar centavos/dia)."}[st]}
 
 
+def _action(http, key, pod_id, action):
+    return _client(http).post(f"{REST_BASE}/pods/{pod_id}/action",
+                              json={"action": action},
+                              headers=_headers(key))
+
+
 def start(http=None):
     """Liga: retoma o Pod existente ou cria um novo. Começa a cobrar."""
     key = api_key()
     if not key:
         return {"ok": False, "state": "no_key",
                 "instructions": NO_KEY_INSTRUCTIONS}
-    client = _client(http)
     try:
         pod = _find_pod(http, key)
-        if pod and (pod.get("desiredStatus") or "").upper() == "RUNNING":
-            return {"ok": True, "state": "ready", "pod_id": pod["id"],
+        if pod and _pod_state(pod) in ("ready", "starting"):
+            return {"ok": True, "state": _pod_state(pod), "pod_id": pod["id"],
                     "detail": "GPU já estava ligada."}
         if pod:
-            r = client.post(f"{REST_BASE}/pods/{pod['id']}/start",
-                            headers=_headers(key))
+            r = _action(http, key, pod["id"], "start")
             if r.status_code not in (200, 201, 202):
                 return {"ok": False, "state": "error",
                         "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}
@@ -207,25 +222,23 @@ def start(http=None):
         else:
             body = {
                 "name": POD_NAME,
-                "imageName": IMAGE,
-                "cloudType": "COMMUNITY",
-                "gpuTypeIds": [GPU_TYPE],
-                "gpuCount": 1,
-                "containerDiskInGb": 50,
-                "volumeInGb": 100,
-                "volumeMountPath": "/workspace",
+                "cloud": "COMMUNITY",
+                "gpu": {"id": GPU_TYPE, "count": 1},
+                "image": IMAGE,
+                "disk": 50,
+                "mounts": {"persistent": {"size": 100, "path": "/workspace"}},
                 "ports": ["8000/http", "8188/http", "8888/http", "22/tcp"],
                 "env": {"COMFYUI_URL": "http://127.0.0.1:8188",
                         "BEYOND_PUBLIC_TUNNEL": "1"},
-                "dockerStartCmd": (
+                "args": (
                     "bash -lc 'if [ -x /workspace/beyond-studio-ai/scripts/"
                     "pod_entrypoint.sh ]; then bash /workspace/beyond-studio-ai/"
                     "scripts/pod_entrypoint.sh; else echo \"Beyond ainda nao "
                     "instalado no volume: rode scripts/deploy_pod.sh\"; "
                     "sleep infinity; fi'"),
             }
-            r = client.post(f"{REST_BASE}/pods", json=body,
-                            headers=_headers(key))
+            r = _client(http).post(f"{REST_BASE}/pods", json=body,
+                                   headers=_headers(key))
             if r.status_code not in (200, 201, 202):
                 return {"ok": False, "state": "error",
                         "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}
@@ -253,16 +266,15 @@ def stop(http=None):
         return {"ok": False, "state": "no_key",
                 "instructions": NO_KEY_INSTRUCTIONS}
     state = _load_state()
-    seconds, cost = _session(state, None)
+    seconds, cost = _session(state)
     try:
         pod = _find_pod(http, key)
         if not pod:
             return {"ok": True, "state": "off", "detail": "Nenhum Pod existe."}
-        if (pod.get("desiredStatus") or "").upper() != "RUNNING":
+        if _pod_state(pod) == "off":
             return {"ok": True, "state": "off", "pod_id": pod["id"],
                     "detail": "GPU já estava desligada."}
-        r = _client(http).post(f"{REST_BASE}/pods/{pod['id']}/stop",
-                               headers=_headers(key))
+        r = _action(http, key, pod["id"], "stop")
         if r.status_code not in (200, 201, 202, 204):
             return {"ok": False, "state": "error",
                     "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}

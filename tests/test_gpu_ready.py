@@ -119,15 +119,15 @@ class TestRunPod(unittest.TestCase):
         r = runpod_client.stop_pod("pod123", "chave-teste", http=http)
         self.assertTrue(r["ok"])
         url, body, headers = http.calls[0]
-        self.assertIn("rest.runpod.io/v1/pods/pod123/stop", url)
+        self.assertIn("api.runpod.io/v2/pods/pod123/action", url)
+        self.assertEqual(body, {"action": "stop"})
         self.assertEqual(headers["Authorization"], "Bearer chave-teste")
 
-    def test_graphql_fallback(self):
-        http = FakeHTTP([FakeResponse(404), FakeResponse(200, '{"data":{}}')])
+    def test_error_reported_no_terminate(self):
+        http = FakeHTTP([FakeResponse(500, "boom")])
         r = runpod_client.stop_pod("pod123", "k", http=http)
-        self.assertTrue(r["ok"])
-        self.assertIn("podStop", http.calls[1][1]["query"])
-        self.assertNotIn("podTerminate", http.calls[1][1]["query"])
+        self.assertFalse(r["ok"])
+        self.assertEqual(http.calls[0][1], {"action": "stop"})
 
     def test_maybe_auto_stop_disabled(self):
         r = runpod_client.maybe_auto_stop(0, http=FakeHTTP([]))

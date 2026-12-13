@@ -1,11 +1,10 @@
 """Cliente RunPod mínimo: PARAR o Pod ao fim da produção (nunca encerrar).
 
-API pública (docs RunPod, conferido em 12 dez 2026):
-- REST v1: POST https://rest.runpod.io/v1/pods/{id}/stop
-  com header Authorization: Bearer <RUNPOD_API_KEY>
-  (corrigido em 13 dez 2026: api.runpod.io é só GraphQL).
-- GraphQL (fallback): mutation { podStop(input:{podId:"..."}) { id desiredStatus } }
-  em https://api.runpod.io/graphql, mesmo header Bearer.
+API (verificado ao vivo em 13 dez 2026): REST v2
+POST https://api.runpod.io/v2/pods/{id}/action {"action": "stop"}
+com header Authorization: Bearer <RUNPOD_API_KEY>. É o que a chave
+restrita (pods:read/write) autoriza; REST v1 foi aposentada e
+GraphQL retorna 401 para essa chave.
 
 Sem RUNPOD_API_KEY/RUNPOD_POD_ID a função fica desativada e apenas avisa.
 A chave nunca é hardcoded nem registrada em log. NÃO existe função de
@@ -14,12 +13,20 @@ terminate aqui de propósito: encerrar apaga volume/disco e modelos.
 import os
 import httpx
 
-REST_BASE = "https://rest.runpod.io/v1"
-GRAPHQL_URL = "https://api.runpod.io/graphql"
+REST_BASE = "https://api.runpod.io/v2"
 
 
 def _headers(api_key):
     return {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+
+def _client(http):
+    if http:
+        return http
+    # trust_env=False: NO_PROXY desta VM quebra o parser do httpx.
+    proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY") or None
+    verify = os.getenv("SSL_CERT_FILE") or True
+    return httpx.Client(timeout=30, trust_env=False, proxy=proxy, verify=verify)
 
 
 def stop_pod(pod_id, api_key, http=None):
@@ -28,21 +35,14 @@ def stop_pod(pod_id, api_key, http=None):
         return {"ok": False, "detail": "RUNPOD_API_KEY não definida; auto-stop desativado"}
     if not pod_id:
         return {"ok": False, "detail": "RUNPOD_POD_ID não definido; auto-stop desativado"}
-    client = http or httpx.Client(trust_env=False, timeout=30)
     try:
-        r = client.post(f"{REST_BASE}/pods/{pod_id}/stop",
-                        headers=_headers(api_key))
+        r = _client(http).post(f"{REST_BASE}/pods/{pod_id}/action",
+                               json={"action": "stop"},
+                               headers=_headers(api_key))
         if r.status_code in (200, 201, 202, 204):
-            return {"ok": True, "detail": f"Pod {pod_id} parado via REST v1"}
-        if r.status_code not in (404, 405):
-            return {"ok": False, "detail": f"REST v1 respondeu {r.status_code}: {r.text[:200]}"}
-        # Fallback GraphQL para contas/rotas sem REST v2.
-        query = ('mutation { podStop(input: {podId: "%s"}) '
-                 '{ id desiredStatus } }' % pod_id)
-        r = client.post(GRAPHQL_URL, json={"query": query}, headers=_headers(api_key))
-        if r.status_code == 200 and "errors" not in r.text:
-            return {"ok": True, "detail": f"Pod {pod_id} parado via GraphQL podStop"}
-        return {"ok": False, "detail": f"GraphQL respondeu {r.status_code}: {r.text[:200]}"}
+            return {"ok": True, "detail": f"Pod {pod_id} parado via REST v2"}
+        return {"ok": False,
+                "detail": f"REST v2 respondeu {r.status_code}: {r.text[:200]}"}
     except Exception as e:  # rede fora etc.: avisa, não derruba a produção
         return {"ok": False, "detail": f"Falha ao parar o Pod: {e}"}
 

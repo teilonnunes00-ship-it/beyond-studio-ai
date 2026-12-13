@@ -7,7 +7,7 @@ App Android ──► Backend controlador (esta máquina, via túnel temporário
                   │  GET /api/gpu/status · POST /api/gpu/start|stop
                   │  POST /api/gpu/api-key (grava só no .env, mascarada)
                   ▼
-                RunPod API (rest.runpod.io/v1)
+                RunPod API REST v2 (api.runpod.io/v2)
                   │  cria/retoma Pod Community RTX 4090 ~US$ 0,35/h
                   ▼
 App Android ──► Pod GPU: https://{podId}-8000.proxy.runpod.net
