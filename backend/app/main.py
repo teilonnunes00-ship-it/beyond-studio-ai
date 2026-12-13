@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, pipeline, runpod_client, stock
+from . import agents, auth, config, db, editor, pipeline, runpod_client, stock
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -207,6 +207,51 @@ def regenerate(pid: str, scene_id: str, user=Depends(auth.current_user)):
     if not pipeline.regenerate_scene(pid, scene_id):
         raise HTTPException(404, "Cena não encontrada")
     return {"status": "queued", "scene_id": scene_id}
+
+# ---- editor de timeline (troca de cena por vídeo de banco livre) ----
+class ReplaceSceneIn(BaseModel):
+    video_url: str
+    in_point: float = Field(default=0, ge=0)
+    duration: float = Field(default=5, ge=editor.MIN_DURATION, le=editor.MAX_DURATION)
+    title: str = ""; creator: str = ""; license: str = ""
+    source: str = ""; page: str = ""
+
+@app.get("/api/productions/{pid}/timeline")
+def timeline(pid: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    return editor.timeline(pid)
+
+@app.get("/api/editor/stock-videos")
+def editor_stock_videos(q: str = "ocean waves", limit: int = 12,
+                        user=Depends(auth.current_user)):
+    """Vídeos de bancos livres p/ substituição (URL direta, duração, licença)."""
+    return stock.search("video", q, limit=max(1, min(limit, 20)))
+
+@app.post("/api/productions/{pid}/scenes/{scene_id}/replace")
+def replace_scene(pid: str, scene_id: str, data: ReplaceSceneIn,
+                  user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    try:
+        stock.validate_public_url(data.video_url)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    meta = {"title": data.title, "creator": data.creator, "license": data.license,
+            "source": data.source, "page": data.page}
+    started = editor.enqueue_edit(pid, editor.replace_scene, scene_id,
+                                  video_url=data.video_url,
+                                  in_point=data.in_point, duration=data.duration,
+                                  meta=meta)
+    if not started:
+        raise HTTPException(409, "Já existe uma edição em andamento nesta produção")
+    return {"status": "editing", "scene_id": scene_id}
+
+@app.post("/api/productions/{pid}/scenes/{scene_id}/restore")
+def restore_scene(pid: str, scene_id: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    started = editor.enqueue_edit(pid, editor.restore_scene, scene_id)
+    if not started:
+        raise HTTPException(409, "Já existe uma edição em andamento nesta produção")
+    return {"status": "editing", "scene_id": scene_id}
 
 @app.get("/api/productions/{pid}/video")
 def video(pid: str, user=Depends(auth.current_user)):

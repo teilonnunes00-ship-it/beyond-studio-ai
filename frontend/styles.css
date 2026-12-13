@@ -287,3 +287,24 @@ input[type=color]{padding:.2rem;height:2.6rem;cursor:pointer}
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* ===== editor de timeline ===== */
+.editor{margin:1rem 0 1.4rem;padding:1rem;border:1px solid var(--border-soft);border-radius:14px}
+.timeline{position:relative;display:flex;gap:3px;min-height:74px;padding:6px;
+  background:rgba(0,0,0,.35);border-radius:10px;overflow:hidden;cursor:pointer}
+.tl-scene{position:relative;border:2px solid transparent;border-radius:8px;overflow:hidden;
+  background:#1a1d2e;min-width:34px;padding:0;cursor:pointer;color:#fff;text-align:left}
+.tl-scene img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75}
+.tl-scene .tl-label{position:relative;z-index:1;display:block;padding:.3rem .4rem;
+  font-size:.72rem;font-weight:600;text-shadow:0 1px 4px #000}
+.tl-scene.selected{border-color:#ffaa3c;box-shadow:0 0 0 2px rgba(255,170,60,.35)}
+.tl-scene.stock{outline:2px dashed rgba(90,220,160,.7);outline-offset:-5px}
+.playhead{position:absolute;top:0;bottom:0;width:2px;background:#ff5a3c;z-index:3;
+  pointer-events:none;box-shadow:0 0 8px rgba(255,90,60,.9)}
+.playhead::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;
+  border-top:8px solid #ff5a3c}
+.scene-detail{margin:.7rem 0;padding:.7rem .9rem;background:rgba(255,255,255,.04);
+  border-radius:10px;font-size:.88rem}
+.replace-panel h5{margin:1rem 0 .5rem}
+.trim-preview{width:min(320px,100%);aspect-ratio:9/16;max-height:420px;background:#000;
+  border-radius:12px;object-fit:contain}

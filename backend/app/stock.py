@@ -8,8 +8,9 @@ Com chave gratuita do usuário (opcional): Pexels e Pixabay (vídeo/imagem).
 Tudo que é baixado deve manter crédito/licença registrados — a busca devolve
 creator/license/page para a produção guardar a atribuição.
 """
-import hashlib, os
+import hashlib, ipaddress, os, socket
 from pathlib import Path
+from urllib.parse import urlparse
 import httpx
 from . import config
 
@@ -58,12 +59,18 @@ def _openverse(kind, query, limit):
                     "page": item.get("foreign_landing_url") or ""})
     return out
 
+PLAYABLE_VIDEO = (".mp4", ".webm", ".ogv", ".mov", ".m4v")
+
 def _wikimedia(query, limit, media="image"):
     filetype = "video" if media == "video" else "bitmap"
+    # vídeo: pede mais candidatos e filtra os reproduzíveis (mp4/webm/ogv),
+    # preferindo mp4 e maior resolução — catálogo sem chave é menor que
+    # Pexels/Pixabay, mas funciona de verdade com URL direta + duração.
+    ask = limit * 3 if media == "video" else limit
     r = _client.get("https://commons.wikimedia.org/w/api.php", params={
         "action": "query", "generator": "search",
         "gsrsearch": f"filetype:{filetype} {query}", "gsrnamespace": 6,
-        "gsrlimit": limit, "prop": "imageinfo",
+        "gsrlimit": ask, "prop": "imageinfo",
         "iiprop": "url|mime|size|extmetadata", "iiurlwidth": 640, "format": "json"})
     r.raise_for_status()
     pages = (r.json().get("query") or {}).get("pages") or {}
@@ -72,14 +79,27 @@ def _wikimedia(query, limit, media="image"):
         info = (page.get("imageinfo") or [{}])[0]
         if not info.get("url"):
             continue
+        url = info["url"].split("?")[0]
+        if media == "video" and not url.lower().endswith(PLAYABLE_VIDEO):
+            continue
         meta = info.get("extmetadata") or {}
         license_name = (meta.get("LicenseShortName") or {}).get("value", "ver página")
+        artist = (meta.get("Artist") or {}).get("value", "")
+        import re as _re
+        creator = _re.sub(r"<[^>]+>", "", artist).strip() or "Wikimedia Commons"
         out.append({"title": page.get("title", "").replace("File:", ""),
-                    "url": info["url"].split("?")[0],
-                    "thumb": info.get("thumburl") or info["url"],
-                    "license": license_name, "creator": "Wikimedia Commons",
+                    "url": url,
+                    "thumb": info.get("thumburl") or url,
+                    "license": license_name, "creator": creator[:120],
                     "source": "Wikimedia Commons",
-                    "page": info.get("descriptionurl") or ""})
+                    "page": info.get("descriptionurl") or "",
+                    "duration": info.get("duration"),
+                    "width": info.get("width"), "height": info.get("height"),
+                    "mime": info.get("mime", "")})
+    if media == "video":
+        out.sort(key=lambda x: (0 if x["url"].lower().endswith(".mp4") else 1,
+                                -(x.get("width") or 0)))
+        out = out[:limit]
     return out
 
 def _pexels(query, limit, media="video"):
@@ -101,7 +121,10 @@ def _pexels(query, limit, media="video"):
                 out.append({"title": f"Pexels vídeo {v['id']}", "url": chosen["link"],
                             "thumb": v.get("image", ""), "license": "Pexels License",
                             "creator": (v.get("user") or {}).get("name", ""),
-                            "source": "Pexels", "page": v.get("url", "")})
+                            "source": "Pexels", "page": v.get("url", ""),
+                            "duration": v.get("duration"),
+                            "width": chosen.get("width"), "height": chosen.get("height"),
+                            "mime": chosen.get("file_type", "")})
     else:
         for p in data.get("photos", []):
             out.append({"title": p.get("alt") or query, "url": p["src"]["large"],
@@ -124,9 +147,13 @@ def _pixabay(query, limit, media="video"):
             chosen = videos.get("medium") or videos.get("small") or {}
             if chosen.get("url"):
                 out.append({"title": hit.get("tags", query), "url": chosen["url"],
-                            "thumb": "", "license": "Pixabay Content License",
+                            "thumb": chosen.get("thumbnail", ""),
+                            "license": "Pixabay Content License",
                             "creator": hit.get("user", ""), "source": "Pixabay",
-                            "page": hit.get("pageURL", "")})
+                            "page": hit.get("pageURL", ""),
+                            "duration": hit.get("duration"),
+                            "width": chosen.get("width"), "height": chosen.get("height"),
+                            "mime": "video/mp4"})
         elif hit.get("largeImageURL"):
             out.append({"title": hit.get("tags", query), "url": hit["largeImageURL"],
                         "thumb": hit.get("webformatURL", ""),
@@ -161,6 +188,57 @@ def search(media: str, query: str, limit: int = 8):
             "errors": errors,
             "keys_configured": {"pexels": bool(os.getenv("PEXELS_API_KEY")),
                                 "pixabay": bool(os.getenv("PIXABAY_API_KEY"))}}
+
+def validate_public_url(url: str):
+    """Só http/https público (proteção SSRF básica p/ download de banco)."""
+    parsed = urlparse(url or "")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("URL de vídeo inválida (só http/https)")
+    # host literal interno é sempre bloqueado
+    try:
+        ip = ipaddress.ip_address(parsed.hostname)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError("URL aponta para rede interna — bloqueado")
+        return url
+    except ValueError as e:
+        if "rede interna" in str(e):
+            raise
+    # com proxy configurado, quem resolve é o proxy (DNS local pode devolver
+    # endereços internos p/ hosts públicos) — a checagem de IP só vale direto
+    if _proxy:
+        return url
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+    except Exception:
+        raise ValueError("Não consegui resolver o host do vídeo")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError("URL aponta para rede interna — bloqueado")
+    return url
+
+def download_video_cached(url: str, suffix: str, max_mb: int = 250) -> Path:
+    """Download de vídeo de banco em streaming, com cache e teto de tamanho."""
+    validate_public_url(url)
+    cache = config.DATA_DIR / "stock_cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    name = hashlib.sha256(url.encode()).hexdigest()[:20] + suffix
+    path = cache / name
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    tmp = path.with_suffix(path.suffix + ".part")
+    total = 0
+    with _client.stream("GET", url, timeout=120) as r:
+        r.raise_for_status()
+        with open(tmp, "wb") as f:
+            for chunk in r.iter_bytes(1024 * 256):
+                total += len(chunk)
+                if total > max_mb * 1024 * 1024:
+                    tmp.unlink(missing_ok=True)
+                    raise ValueError(f"Vídeo maior que {max_mb} MB — escolha outro")
+                f.write(chunk)
+    tmp.rename(path)
+    return path
 
 def download_cached(url: str, suffix: str) -> Path:
     cache = config.DATA_DIR / "stock_cache"

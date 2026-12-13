@@ -22,6 +22,11 @@ let pollTimer = null;
 let playerKey = '';
 let productionsCache = [];
 const keyframeCache = new Map();
+/* editor de timeline */
+let editorTimeline = null;
+let editorSceneId = null;
+let editorVideo = null;
+let editorSignature = '';
 
 const DURATIONS = [0.5, 5, 10, 15, 20, 25, 30];
 const STYLES = [
@@ -632,6 +637,8 @@ async function refreshDetail() {
       (p.qc.issues && p.qc.issues.length ? ' · avisos: ' + p.qc.issues.join('; ') : ' · sem problemas')
     : '';
 
+  renderEditor(p);
+
   const grid = $('sceneGrid');
   grid.replaceChildren();
   for (const s of p.scenes || []) {
@@ -707,6 +714,187 @@ async function download(path, filename) {
     a.remove();
   } catch (err) { toast(err.message, 'error'); }
 }
+
+/* ---------- editor de timeline ---------- */
+async function renderEditor(p) {
+  const ready = p.status === 'done' && (p.scenes || []).length;
+  $('editor').classList.toggle('hidden', !ready);
+  if (!ready) return;
+  const sig = p.id + ':' + p.updated_at + ':' + p.scenes.map(s => s.duration_seconds + s.origin).join(',');
+  if (sig === editorSignature) return;
+  editorSignature = sig;
+  const tl = await api('/api/productions/' + p.id + '/timeline').catch(() => null);
+  if (!tl) return;
+  editorTimeline = tl;
+  const box = $('timeline');
+  box.querySelectorAll('.tl-scene').forEach(n => n.remove());
+  for (const s of tl.scenes) {
+    const btn = el('button', 'tl-scene' + (s.origin === 'stock_video' ? ' stock' : ''));
+    btn.type = 'button';
+    btn.style.flex = Math.max(s.duration, 0.5) + ' 1 0';
+    btn.setAttribute('role', 'option');
+    btn.title = 'Cena ' + (s.idx + 1) + ' · ' + s.duration + 's · ' +
+      (s.origin === 'stock_video' ? 'vídeo de banco' : 'gerada');
+    if (s.keyframe_url) {
+      const img = el('img'); img.alt = '';
+      const cacheKey = s.scene_id + ':tl';
+      if (keyframeCache.has(cacheKey)) img.src = keyframeCache.get(cacheKey);
+      else blobUrl(s.keyframe_url).then(url => { keyframeCache.set(cacheKey, url); img.src = url; }).catch(() => {});
+      btn.appendChild(img);
+    }
+    btn.appendChild(el('span', 'tl-label', (s.idx + 1) + ' · ' + s.duration + 's'));
+    btn.onclick = ev => { ev.stopPropagation(); selectEditorScene(s); };
+    box.appendChild(btn);
+  }
+  $('timelineInfo').textContent = 'Duração total: ' + tl.total_duration + 's · ' +
+    tl.scenes.length + ' cenas. Clique numa cena para trocar por vídeo de banco.';
+  box.onclick = ev => {
+    const rect = box.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+    const player = $('player');
+    if (player.duration) { player.currentTime = ratio * player.duration; player.play().catch(() => {}); }
+  };
+  const player = $('player');
+  player.ontimeupdate = () => {
+    if (!player.duration) return;
+    $('playhead').style.left = (100 * player.currentTime / player.duration) + '%';
+  };
+  if (editorSceneId) {
+    const current = tl.scenes.find(s => s.scene_id === editorSceneId);
+    if (current) selectEditorScene(current, true);
+  }
+}
+
+function selectEditorScene(s, keepPanel) {
+  editorSceneId = s.scene_id;
+  document.querySelectorAll('.tl-scene').forEach((n, i) =>
+    n.classList.toggle('selected', editorTimeline.scenes[i].scene_id === s.scene_id));
+  const detail = $('sceneDetail');
+  detail.classList.remove('hidden');
+  detail.replaceChildren();
+  detail.appendChild(el('strong', null, 'Cena ' + (s.idx + 1) + ' — ' + (s.title || 'sem título')));
+  detail.appendChild(el('div', 'muted small',
+    s.start + 's → ' + s.end + 's · duração ' + s.duration + 's · origem: ' +
+    (s.origin === 'stock_video' ? 'vídeo de banco livre' : 'gerada pelo Beyond') +
+    (s.location ? ' · ' + s.location : '')));
+  if (s.dialogue || s.narration) detail.appendChild(el('p', 'dialogue', '“' + (s.dialogue || s.narration) + '”'));
+  if (s.prompt) detail.appendChild(el('p', 'muted small', 'Prompt: ' + s.prompt));
+  if (s.origin_meta) detail.appendChild(el('p', 'muted small',
+    'Banco: ' + (s.origin_meta.title || '') + ' · ' + (s.origin_meta.creator || '') +
+    ' · ' + (s.origin_meta.license || '') + ' · recorte de ' + s.origin_meta.in_point +
+    's por ' + s.origin_meta.duration + 's'));
+  $('replacePanel').classList.remove('hidden');
+  $('restoreBtn').classList.toggle('hidden', !s.can_restore);
+  const player = $('player');
+  if (!keepPanel && player.duration) player.currentTime = s.start;
+  updateReplaceSummary(s);
+}
+
+function updateReplaceSummary(scene) {
+  const s = scene || (editorTimeline && editorTimeline.scenes.find(x => x.scene_id === editorSceneId));
+  if (!s) return;
+  const dur = parseFloat($('replaceDuration').value);
+  $('replaceDurationLabel').textContent = dur + 's';
+  const total = editorTimeline.total_duration - s.duration + dur;
+  $('replaceSummary').textContent = editorVideo
+    ? 'Pronto para substituir: cena ' + (s.idx + 1) + ' (' + s.duration + 's) sai; entra recorte de "' +
+      editorVideo.title + '" começando aos ' + $('inPoint').value + 's, com ' + dur +
+      's. Novo total do vídeo: ' + total.toFixed(1) + 's. Narração/trilha mantidas; legendas deslocam.'
+    : 'Escolha um vídeo do banco acima para liberar a substituição.';
+  $('replaceBtn').disabled = !editorVideo;
+}
+
+$('editorSearchForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const q = $('editorQuery').value.trim() || 'ocean waves';
+  $('editorSearchBtn').disabled = true;
+  $('editorSearchMsg').textContent = 'Buscando vídeos livres…';
+  try {
+    const data = await api('/api/editor/stock-videos?q=' + encodeURIComponent(q) + '&limit=12');
+    const box = $('editorResults');
+    box.replaceChildren();
+    for (const v of data.results || []) {
+      const card = el('div', 'stock-card');
+      if (v.thumb) { const img = el('img'); img.src = v.thumb; img.alt = ''; img.loading = 'lazy'; card.appendChild(img); }
+      const body = el('div', 'body');
+      body.appendChild(el('strong', null, v.title));
+      body.appendChild(el('div', 'muted small',
+        v.source + ' · ' + v.license + (v.duration ? ' · ' + Math.round(v.duration) + 's' : '') +
+        (v.width ? ' · ' + v.width + '×' + v.height : '') + ' · ' + (v.creator || '')));
+      const use = el('button', 'btn ghost small-btn', 'Usar este vídeo');
+      use.type = 'button';
+      use.onclick = () => {
+        editorVideo = v;
+        $('trimPanel').classList.remove('hidden');
+        const preview = $('trimPreview');
+        preview.src = v.url;
+        $('inPoint').value = 0;
+        $('trimMeta').textContent = v.title + ' — ' + v.source + ', ' + v.license +
+          (v.duration ? ', ' + Math.round(v.duration) + 's no total' : '') +
+          '. Defina o início do recorte e a duração; o áudio do banco será removido.';
+        updateReplaceSummary();
+        $('trimPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      };
+      body.appendChild(use);
+      card.appendChild(body);
+      box.appendChild(card);
+    }
+    $('editorSearchMsg').textContent = (data.results || []).length
+      ? data.results.length + ' vídeos livres encontrados. Confira a licença e credite o autor ao publicar.'
+      : 'Nenhum vídeo encontrado — tente termos em inglês (ex.: city night, forest river).';
+  } catch (err) {
+    $('editorSearchMsg').textContent = 'Erro na busca: ' + err.message;
+  }
+  $('editorSearchBtn').disabled = false;
+});
+
+$('replaceDuration').addEventListener('input', () => updateReplaceSummary());
+$('inPoint').addEventListener('input', () => updateReplaceSummary());
+$('previewTrimBtn').onclick = () => {
+  const preview = $('trimPreview');
+  const start = parseFloat($('inPoint').value) || 0;
+  const dur = parseFloat($('replaceDuration').value);
+  preview.currentTime = start;
+  preview.play().catch(() => {});
+  const stop = () => {
+    if (preview.currentTime >= start + dur) { preview.pause(); preview.removeEventListener('timeupdate', stop); }
+  };
+  preview.addEventListener('timeupdate', stop);
+};
+$('replaceBtn').onclick = async () => {
+  if (!editorVideo || !editorSceneId || !currentId) return;
+  $('replaceBtn').disabled = true;
+  try {
+    await api('/api/productions/' + currentId + '/scenes/' + editorSceneId + '/replace', {
+      method: 'POST',
+      body: JSON.stringify({
+        video_url: editorVideo.url,
+        in_point: parseFloat($('inPoint').value) || 0,
+        duration: parseFloat($('replaceDuration').value),
+        title: editorVideo.title, creator: editorVideo.creator || '',
+        license: editorVideo.license || '', source: editorVideo.source || '',
+        page: editorVideo.page || '',
+      }),
+    });
+    toast('Substituindo cena e re-renderizando… acompanhe no diário.', 'success');
+    editorSignature = '';
+    clearInterval(pollTimer);
+    pollTimer = setInterval(refreshDetail, 3000);
+    refreshDetail();
+  } catch (err) { toast(err.message, 'error'); }
+  $('replaceBtn').disabled = false;
+};
+$('restoreBtn').onclick = async () => {
+  if (!editorSceneId || !currentId) return;
+  try {
+    await api('/api/productions/' + currentId + '/scenes/' + editorSceneId + '/restore', { method: 'POST' });
+    toast('Restaurando a cena original…', 'success');
+    editorSignature = '';
+    clearInterval(pollTimer);
+    pollTimer = setInterval(refreshDetail, 3000);
+    refreshDetail();
+  } catch (err) { toast(err.message, 'error'); }
+};
 
 /* ---------- modelos ---------- */
 async function loadModels() {

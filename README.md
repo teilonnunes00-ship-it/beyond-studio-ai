@@ -131,3 +131,31 @@ na config validada), o Beyond ganhou, tudo testado sem GPU:
 - **Pós-produção opcional**: `INTERPOLATE_COMMAND` (RIFE) e
   `UPSCALE_COMMAND` (Real-ESRGAN), desativados por padrão; falha mantém
   o vídeo original.
+
+## Editor de timeline — troca de cena por vídeo de banco livre
+
+Depois que o vídeo é gerado, abra a produção pronta: o **Editor** mostra a
+timeline com as cenas (largura proporcional à duração), ponteiro/playhead
+acompanhando o player (clique na régua busca o tempo) e clique numa cena
+para selecionar (detalhes: timing, origem, prompt, fala).
+
+Fluxo de substituição, em passos na tela:
+1. **Buscar vídeo** nos bancos livres (Wikimedia Commons sem chave;
+   Pexels/Pixabay com chave gratuita) — resultados com duração, resolução,
+   licença e autor. Termos em inglês rendem mais.
+2. **Recorte**: defina o ponto de início (ex.: começar aos 12s do vídeo
+   original) e a **duração da cena substituta** (slider 2–10s). Pré-visualize
+   exatamente o trecho.
+3. **Pronto para substituir**: o resumo mostra cena que sai, recorte que
+   entra e novo total. Ao substituir, o sistema baixa (com cache), recorta,
+   adapta ao formato da produção (crop/escala, 30fps), **remove o áudio do
+   banco e mantém narração/trilha da cena**, desloca legendas e cenas
+   seguintes conforme a nova duração e re-renderiza o final. A cena
+   original fica guardada: **Desfazer** volta a ela. Fonte/autor/licença
+   ficam registrados no diário da produção.
+
+Limitações honestas: sem chave, o catálogo de vídeo é o do Wikimedia
+(menor e mais documental que Pexels/Pixabay); se a cena nova for mais curta
+que a narração, o áudio é cortado (mais longa = silêncio no fim) — prefira
+duração ≥ fala; a pré-visualização do recorte usa o arquivo original do
+banco, o enquadramento final é crop central no formato da produção.

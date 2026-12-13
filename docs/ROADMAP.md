@@ -43,3 +43,13 @@ Vídeo de teste (30 s) e de 5 min pelo mesmo fluxo.
    qualidade) antes de virar preset padrão.
 7. LoRA de personagem (Caio/Brasa/Lia) na RTX PRO 6000 96GB.
 8. Confirmar auto-stop ao fim da fila e saldo no Billing.
+
+## Editor de timeline ✅ (13 dez 2026, sem GPU)
+Timeline com ponteiro, seleção de cena, busca de VÍDEO em banco livre,
+recorte com in-point + duração definida pelo usuário, prévia do trecho,
+substituição com re-render (áudio da produção mantido, legendas deslocadas),
+desfazer para a cena original e atribuição registrada no diário.
+Exemplo real: `data/editor-teste-substituicao.mp4` (cena 2 trocada por
+"Ocean surface waves 09" CC0, recorte 5s→4s, total 30s→28s).
+Próximo: arrastar bordas na timeline, múltiplas trocas em lote, Pexels/Pixabay
+com chave do usuário para catálogo maior.

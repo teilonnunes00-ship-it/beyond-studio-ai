@@ -57,6 +57,12 @@ def init():
                             "gpu": "TEXT DEFAULT 'rtx4090_community'",
                             "use_keyframe": "INTEGER DEFAULT 0"},
             "characters": {"reference_image": "TEXT DEFAULT ''"},
+            # Editor de timeline: origem da cena + backup p/ desfazer troca
+            "scenes": {"origin": "TEXT DEFAULT 'generated'",
+                       "origin_meta": "TEXT",
+                       "backup_clip_path": "TEXT",
+                       "backup_duration": "REAL",
+                       "backup_origin": "TEXT"},
         }
         for table, columns in migrations.items():
             existing = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}

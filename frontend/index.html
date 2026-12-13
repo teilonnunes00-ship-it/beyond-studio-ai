@@ -229,6 +229,57 @@
           <button type="button" id="retryBtn" class="btn ghost hidden">Retomar / tentar de novo</button>
         </div>
         <p id="qc" class="qc muted small"></p>
+
+        <!-- ===== EDITOR DE TIMELINE ===== -->
+        <section id="editor" class="editor hidden" aria-label="Editor de timeline">
+          <h4>Editor — timeline</h4>
+          <p class="muted small">Clique numa cena para selecionar. O ponteiro acompanha o
+            player; clique na régua para buscar o tempo. Para trocar a cena: busque um
+            <strong>vídeo</strong> de banco livre, defina o início do recorte e a duração,
+            pré-visualize e substitua. O áudio da produção é mantido.</p>
+          <div id="timeline" class="timeline" role="listbox" aria-label="Cenas na timeline">
+            <div id="playhead" class="playhead" aria-hidden="true"></div>
+          </div>
+          <p id="timelineInfo" class="muted small" aria-live="polite"></p>
+          <div id="sceneDetail" class="scene-detail hidden"></div>
+
+          <div id="replacePanel" class="replace-panel hidden">
+            <h5>1 · Buscar vídeo no banco livre</h5>
+            <form id="editorSearchForm" class="row wrap">
+              <div class="field grow">
+                <label for="editorQuery" class="sr-only">Buscar vídeo</label>
+                <input id="editorQuery" placeholder="ocean waves, city night, forest… (inglês rende mais)">
+              </div>
+              <button type="submit" id="editorSearchBtn" class="btn primary">Buscar vídeos</button>
+            </form>
+            <p id="editorSearchMsg" class="muted small" aria-live="polite"></p>
+            <div id="editorResults" class="stock-grid"></div>
+
+            <div id="trimPanel" class="hidden">
+              <h5>2 · Recorte: início e duração da cena substituta</h5>
+              <video id="trimPreview" controls playsinline class="trim-preview"></video>
+              <p id="trimMeta" class="muted small"></p>
+              <div class="row wrap">
+                <div class="field">
+                  <label for="inPoint">Começar aos (segundos do vídeo original)</label>
+                  <input id="inPoint" type="number" min="0" step="0.5" value="0">
+                </div>
+                <div class="field">
+                  <label for="replaceDuration">Duração da cena nova: <strong id="replaceDurationLabel">5s</strong></label>
+                  <input id="replaceDuration" type="range" min="2" max="10" step="0.5" value="5">
+                </div>
+                <button type="button" id="previewTrimBtn" class="btn ghost">Pré-visualizar recorte</button>
+              </div>
+              <h5>3 · Pronto para substituir</h5>
+              <p id="replaceSummary" class="muted small"></p>
+              <div class="row wrap">
+                <button type="button" id="replaceBtn" class="btn primary">Substituir cena</button>
+                <button type="button" id="restoreBtn" class="btn ghost hidden">Desfazer (voltar à cena original)</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <h4>Cenas</h4>
         <div id="sceneGrid" class="scene-grid"></div>
         <h4>Diário dos agentes</h4>
