@@ -265,6 +265,10 @@ def status(http=None):
                           "persistente em /workspace."}
     st = _pod_state(pod)
     state = _load_state()
+    if st == "off" and state.get("stage") == "starting" and \
+            globals().get("_retry_thread") is not None and \
+            _retry_thread.is_alive():
+        st = "starting"  # auxiliar tentando retomar (host sem GPU livre)
     pod_id = pod.get("id")
     if http is None and st in ("ready", "starting") and pod_id:
         if _pod_health(http, pod_id):
