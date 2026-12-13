@@ -1,0 +1,50 @@
+# Beyond Studio AI — app Android (APK)
+
+App nativo leve (Java puro, sem AndroidX) que gera vídeo **100% no celular**:
+roteiro local por template a partir da ideia, imagens reais buscadas na
+internet nos bancos gratuitos sem chave (NASA Library, Wikimedia Commons e
+Openverse), narração com o TextToSpeech do aparelho (pt-BR), legenda animada
+(karaokê / bold viral / cinematográfico, fontes Anton, Montserrat e Playfair
+Display empacotadas, licença OFL em `assets/fonts/OFL.txt`) e renderização
+H.264 + AAC via MediaCodec/MediaMuxer em 720×1280 (9:16) ou 1280×720 (16:9),
+24 fps, com barra de progresso em % por etapa e botão cancelar.
+
+Ao terminar: player embutido, salvar na galeria (Movies/BeyondStudioAI via
+MediaStore) e compartilhar. Permissões: apenas INTERNET e
+ACCESS_NETWORK_STATE. minSdk 26, targetSdk 34, pacote `com.beyond.studio`.
+
+## Instalar no celular (sideload)
+
+1. Baixe `beyond-studio-ai.apk` para o aparelho.
+2. Toque no arquivo; o Android vai pedir permissão para instalar apps do
+   navegador/gerenciador de arquivos — permita ("Instalar mesmo assim" se
+   aparecer o aviso de app desconhecido; é um APK debug assinado localmente,
+   fora da Play Store).
+3. Abra "Beyond Studio AI", escreva a ideia, escolha duração/formato/legenda
+   e toque em **Gerar vídeo**. Mantenha o app aberto e com internet para as
+   imagens; a barra mostra a % e a etapa atual.
+
+## Build (reproduzível, sem Gradle)
+
+Requer JDK 17 + Android SDK (platform 34, build-tools 34) em
+`~/workspace/android-toolchain/` (ou defina `ANDROID_TOOLCHAIN`, `JAVA_HOME`
+e `ANDROID_SDK`):
+
+```bash
+cd apps/android
+./build.sh
+# saída: build/beyond-studio-ai.apk (aapt2 -> javac -> d8 -> zipalign -> apksigner)
+```
+
+A chave `debug.keystore` é gerada localmente no primeiro build e não deve ser
+versionada nem incluída no zip do projeto (assim como `build/` e o APK).
+
+## Limitações honestas desta versão
+
+- Sem GPU/difusão no celular: é montagem com imagens reais + movimento de
+  câmera (Ken Burns) + narração + legendas animadas.
+- Roteiro por template local simples (sem IA de texto no aparelho).
+- A voz é a do TextToSpeech instalado no aparelho; sem voz pt-BR, o vídeo sai
+  com silêncio nas cenas.
+- Velocidade de renderização depende do processador; vídeos de 60s levam
+  proporcionalmente mais. Sem internet, usa fundos gerados localmente.
