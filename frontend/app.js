@@ -223,7 +223,7 @@ function showApp() {
     $('userName').textContent = name;
     $('userEmail').textContent = (user && user.email) || '';
     $('userAvatar').textContent = name.trim().charAt(0).toUpperCase() || 'B';
-    loadHealth(); loadModels(); loadProductions();
+    loadHealth(); loadModels(); loadProductions(); refreshGpu();
   }
 }
 
@@ -621,6 +621,7 @@ async function refreshDetail() {
   const ready = p.status === 'done' && p.video_url;
   $('player').classList.toggle('hidden', !ready);
   $('downloadBtn').classList.toggle('hidden', !ready);
+  $('shareBtn').classList.toggle('hidden', !ready);
   $('srtBtn').classList.toggle('hidden', !ready);
   if (ready) {
     const key = p.id + ':' + (p.updated_at || '');
@@ -631,6 +632,7 @@ async function refreshDetail() {
         .catch(err => toast(err.message, 'error'));
     }
     $('downloadBtn').onclick = () => download(p.video_url, p.title + '.mp4');
+    $('shareBtn').onclick = () => shareVideo(p);
     $('srtBtn').onclick = () => download('/api/productions/' + p.id + '/subtitles', 'legendas.srt');
   }
 
@@ -1196,3 +1198,160 @@ $('capApplyBtn').addEventListener('click', async () => {
     $('capApplyBtn').disabled = false;
   }
 });
+
+/* ---------- compartilhar vídeo (Web Share API) ---------- */
+async function shareVideo(p) {
+  try {
+    const r = await fetch(p.video_url,
+      { headers: { Authorization: 'Bearer ' + token } });
+    const blob = await r.blob();
+    const file = new File([blob], p.title + '.mp4', { type: 'video/mp4' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ title: p.title, files: [file] });
+    } else if (navigator.share) {
+      await navigator.share({ title: p.title, text: p.title });
+    } else {
+      download(p.video_url, p.title + '.mp4');
+      toast('Compartilhar não suportado aqui; baixando o MP4.');
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('Erro ao compartilhar: ' + e.message, 'error');
+  }
+}
+
+/* ---------- GPU RunPod: ligar/desligar + auxiliar de etapas ---------- */
+let gpuStatus = null, gpuStatusAt = 0, gpuTimer = null, gpuBusy = false;
+const GPU_STEP_ORDER = ['creating', 'starting', 'installing',
+                        'downloading_models', 'ready'];
+
+async function gpuApi(path, opts) {
+  // retry curto em 502/rede (túnel oscilando), igual ao app Android
+  let lastErr;
+  for (let i = 0; i < 5; i++) {
+    try { return await api(path, opts); }
+    catch (e) {
+      lastErr = e;
+      if (!/502|503|fetch|network/i.test(e.message)) throw e;
+      $('gpuDetail').textContent =
+        'Conexão caiu, tentando de novo (' + (i + 2) + '/5)…';
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  throw lastErr;
+}
+
+async function refreshGpu() {
+  if (!token) return;
+  try {
+    gpuStatus = await gpuApi('/api/gpu/status');
+    gpuStatusAt = Date.now();
+  } catch (e) {
+    $('gpuDetail').textContent = 'Sem conexão com o servidor: ' + e.message;
+  }
+  renderGpu();
+}
+
+function gpuTransitioning() {
+  return gpuStatus && ['creating', 'starting', 'installing',
+    'downloading_models'].includes(gpuStatus.stage);
+}
+
+function renderGpu() {
+  const s = gpuStatus;
+  if (!s) return;
+  const price = s.price_usd_hour || 0.34;
+  $('gpuTitle').textContent = 'GPU RunPod — ' + (s.gpu || 'RTX 4090 Community')
+    + ' · US$ ' + price.toFixed(2) + '/h';
+  const badge = $('gpuBadge');
+  const labels = { ready: '🟢 pronta', starting: '🟡 ligando…',
+    off: '⚪ desligada', error: '🔴 erro', no_key: '🔑 falta chave' };
+  badge.textContent = labels[s.state] || s.state;
+  $('gpuDetail').textContent = s.detail || s.stage_label || '';
+  const stepIdx = GPU_STEP_ORDER.indexOf(s.stage);
+  const showSteps = stepIdx >= 0 || s.state === 'error';
+  $('gpuSteps').classList.toggle('hidden', !showSteps);
+  document.querySelectorAll('#gpuSteps li').forEach((li, i) => {
+    li.className = s.state === 'ready' || i < stepIdx ? 'done'
+      : i === stepIdx ? (s.state === 'error' ? 'failed' : 'current') : '';
+    li.textContent = (li.className === 'done' ? '✅ '
+      : li.className === 'current' ? '▶ '
+      : li.className === 'failed' ? '❌ ' : '○ ')
+      + li.textContent.replace(/^[✅▶❌○]\s*/, '');
+  });
+  const pct = s.state === 'ready' ? 100 : s.progress_pct;
+  $('gpuProgressWrap').classList.toggle('hidden', pct == null || !showSteps);
+  if (pct != null) {
+    $('gpuProgressBar').style.width = pct + '%';
+    $('gpuProgressWrap').setAttribute('aria-valuenow', pct);
+  }
+  const btn = $('gpuToggleBtn');
+  btn.disabled = gpuBusy || s.state === 'no_key';
+  btn.classList.toggle('danger', s.state === 'ready' || gpuTransitioning());
+  btn.textContent = gpuBusy ? 'Aguarde…'
+    : s.state === 'ready' ? '🔴 DESLIGAR GPU'
+    : gpuTransitioning() ? '🔴 DESLIGAR GPU (cancelar)'
+    : s.state === 'error' ? '▶ Tentar ligar de novo'
+    : '▶ LIGAR GPU (US$ ' + price.toFixed(2) + '/h)';
+  $('gpuUseBtn').classList.toggle('hidden',
+    !(s.state === 'ready' && s.pod_url));
+  updateGpuTimer();
+  clearInterval(gpuTimer);
+  gpuTimer = setInterval(() => {
+    updateGpuTimer();
+    if (gpuTransitioning() && Date.now() - gpuStatusAt > 5000) refreshGpu();
+  }, 1000);
+}
+
+function updateGpuTimer() {
+  const s = gpuStatus;
+  if (!s) return;
+  const el = $('gpuTimer');
+  const show = s.state === 'ready' || gpuTransitioning();
+  el.classList.toggle('hidden', !show && s.balance_usd == null);
+  const secs = (s.session_seconds || 0)
+    + (show ? Math.floor((Date.now() - gpuStatusAt) / 1000) : 0);
+  const cost = (s.session_cost_usd || 0)
+    + Math.max(0, secs - (s.session_seconds || 0)) / 3600
+      * (s.price_usd_hour || 0.34);
+  const hh = String(Math.floor(secs / 3600)).padStart(2, '0');
+  const mm = String(Math.floor(secs % 3600 / 60)).padStart(2, '0');
+  const ss = String(secs % 60).padStart(2, '0');
+  el.textContent = (show
+    ? '⏱ ' + hh + ':' + mm + ':' + ss
+      + ' · custo acumulado US$ ' + cost.toFixed(2) : '')
+    + (s.balance_usd != null
+      ? ' · saldo US$ ' + Number(s.balance_usd).toFixed(2) : '');
+}
+
+$('gpuRefreshBtn').addEventListener('click', refreshGpu);
+$('gpuUseBtn').addEventListener('click', () => {
+  if (gpuStatus && gpuStatus.pod_url) window.open(gpuStatus.pod_url, '_blank');
+});
+$('gpuToggleBtn').addEventListener('click', async () => {
+  const s = gpuStatus || {};
+  const turningOff = s.state === 'ready' || gpuTransitioning();
+  const msg = turningOff
+    ? 'Desligar a GPU? Para de cobrar na hora; volumes e modelos ficam salvos.'
+    : 'Ligar a GPU? Vai começar a cobrar ~US$ 0,34/h (RTX 4090) até '
+      + 'desligar. Sem GPU livre, liga uma reserva mais avançada '
+      + '(até US$ 0,69/h) e o cartão mostra qual ligou.';
+  if (!window.confirm(msg)) return;
+  gpuBusy = true; renderGpu();
+  try {
+    const r = await gpuApi('/api/gpu/' + (turningOff ? 'stop' : 'start'),
+                           { method: 'POST' });
+    toast(r.detail || (turningOff ? 'GPU desligada.' : 'Ligando a GPU…'),
+          r.ok === false ? 'error' : 'success');
+  } catch (e) {
+    toast('Erro: ' + e.message, 'error');
+  } finally {
+    gpuBusy = false;
+    refreshGpu();
+  }
+});
+
+/* ---------- PWA: service worker (instalável na tela inicial) ---------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () =>
+    navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

@@ -6,6 +6,14 @@
 <title>BEYOND STUDIO AI — da ideia ao filme</title>
 <meta name="description" content="Transforme uma ideia em uma produção audiovisual completa: roteiro, cenas consistentes, áudio, montagem e MP4.">
 <link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#7c3aed">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Beyond Studio">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
 
@@ -95,6 +103,39 @@
         <p class="muted">Descreva a ideia, escolha o visual e os personagens. A equipe de 8 agentes
           roteiriza, divide em cenas de ~6s, gera, monta e entrega o MP4.</p>
       </header>
+
+      <!-- ===== GPU (ligar/desligar + auxiliar de etapas) ===== -->
+      <section id="gpuCard" class="card gpu-card" aria-label="GPU RunPod">
+        <div class="gpu-head">
+          <h3 id="gpuTitle">GPU RunPod</h3>
+          <span id="gpuBadge" class="badge">consultando…</span>
+        </div>
+        <p id="gpuDetail" class="muted">Consultando status da GPU…</p>
+        <ol id="gpuSteps" class="gpu-steps hidden">
+          <li data-step="creating">Criando o Pod</li>
+          <li data-step="starting">Ligando a GPU</li>
+          <li data-step="installing">Instalando a versão forte</li>
+          <li data-step="downloading_models">Baixando modelos de IA</li>
+          <li data-step="ready">GPU pronta</li>
+        </ol>
+        <div id="gpuProgressWrap" class="progress hidden" role="progressbar"
+             aria-label="Progresso ao ligar a GPU" aria-valuemin="0"
+             aria-valuemax="100">
+          <div id="gpuProgressBar"></div>
+        </div>
+        <p id="gpuTimer" class="gpu-timer hidden"></p>
+        <div class="row wrap">
+          <button type="button" id="gpuToggleBtn" class="btn primary"
+                  disabled>…</button>
+          <button type="button" id="gpuUseBtn" class="btn ghost hidden">
+            Usar o estúdio na GPU (versão forte)</button>
+          <button type="button" id="gpuRefreshBtn" class="btn ghost">
+            Atualizar status</button>
+        </div>
+        <p class="muted small">1ª opção: RTX 4090 (US$ 0,34/h). Sem GPU
+          livre, liga uma reserva mais avançada (RTX 5090 → A6000 →
+          5000 Ada → L40 → 3090 Ti, teto US$ 0,69/h) e mostra qual ligou.</p>
+      </section>
 
       <div class="presets" aria-label="Comece de um preset">
         <h3 class="section-title">Comece de um preset</h3>
@@ -248,6 +289,7 @@
         </div>
         <div class="row wrap">
           <button type="button" id="downloadBtn" class="btn primary hidden">Baixar MP4</button>
+          <button type="button" id="shareBtn" class="btn ghost hidden">Compartilhar</button>
           <button type="button" id="srtBtn" class="btn ghost hidden">Legendas .srt</button>
           <button type="button" id="retryBtn" class="btn ghost hidden">Retomar / tentar de novo</button>
         </div>
