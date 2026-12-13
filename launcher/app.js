@@ -121,12 +121,28 @@
   for (const id of ["admin-email", "admin-password", "pixabay-key"])
     $(id).addEventListener("change", saveSettings);
 
+
+  // Confirmação na própria página (confirm() nativo falha em alguns navegadores)
+  function askConfirm(text) {
+    return new Promise((resolve) => {
+      const box = document.createElement("div");
+      box.className = "confirm-box";
+      box.innerHTML = "<p></p><div class='confirm-btns'>" +
+        "<button class='confirm-yes'>Sim, continuar</button>" +
+        "<button class='confirm-no'>Cancelar</button></div>";
+      box.querySelector("p").textContent = text;
+      document.body.appendChild(box);
+      box.querySelector(".confirm-yes").onclick = () => { box.remove(); resolve(true); };
+      box.querySelector(".confirm-no").onclick = () => { box.remove(); resolve(false); };
+    });
+  }
+
   $("btn-refresh").addEventListener("click", refresh);
   $("btn-start").addEventListener("click", async () => {
     if (busy) return;
-    if (!confirm("Ligar a GPU começa a cobrar por hora " +
+    if (!(await askConfirm("Ligar a GPU começa a cobrar por hora " +
         "(RTX 4090 US$ 0,34/h; reserva até US$ 0,69/h) até desligar. " +
-        "Continuar?")) return;
+        "Continuar?"))) return;
     busy = true; saveSettings();
     $("btn-start").disabled = true;
     msg("Ligando… mantenha esta aba aberta.");
@@ -144,7 +160,7 @@
     }
   });
   $("btn-stop").addEventListener("click", async () => {
-    if (busy && !confirm("Parar a tentativa de ligar e desligar a GPU?"))
+    if (busy && !(await askConfirm("Parar a tentativa de ligar e desligar a GPU?")))
       return;
     busy = true;
     try {
