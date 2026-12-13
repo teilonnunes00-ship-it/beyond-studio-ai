@@ -40,11 +40,19 @@ fi
 # ComfyUI atual exige torch 2.8 (comfy_kitchen usa list[int] em
 # custom_op); imagem cuda12.4 traz torch 2.4 e o ComfyUI nem sobe.
 # Upgrade cu126: roda em driver CUDA 12.6 (host Community típico).
+# Blackwell (RTX 5090/5080, GPU reserva) exige cu128 — cu126 não tem
+# kernel sm_120 e a placa nem é enxergada.
+GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || true)"
+case "$GPU_NAME" in
+  *5090*|*5080*|*Blackwell*) TORCH_INDEX=cu128 ;;
+  *) TORCH_INDEX=cu126 ;;
+esac
+echo "torch index: $TORCH_INDEX (GPU: ${GPU_NAME:-desconhecida})"
 if [ ! -x /workspace/comfy-venv/bin/python ]; then
   python3 -m venv --system-site-packages /workspace/comfy-venv
 fi
 /workspace/comfy-venv/bin/pip install -q -U "torch==2.8.0" "torchvision==0.23.0" \
-  --index-url https://download.pytorch.org/whl/cu126
+  --index-url "https://download.pytorch.org/whl/$TORCH_INDEX"
 /workspace/comfy-venv/bin/pip install -q -r /workspace/ComfyUI/requirements.txt
 
 echo "== Modelos Wan 2.2 + FLUX (setup_pod.sh) =="

@@ -391,12 +391,12 @@ public class StudioActivity extends Activity {
     private void showHome() {
         LinearLayout root = screen("Beyond Studio AI");
         text(root, onPod
-                ? "🟢 Gerando na GPU (Pod RTX 4090) — versão forte ativa"
+                ? "🟢 Gerando na GPU — versão forte ativa"
                 : "Servidor: controlador (sem GPU). Ligue a GPU para gerar "
                         + "com Wan/FLUX direto no Pod.", 14, MUTED);
 
         gpuTitleText = label(root,
-                "GPU RunPod — RTX 4090 Community · US$ 0,35/h");
+                "GPU RunPod — RTX 4090 Community · US$ 0,34/h");
         gpuCardText = text(root, "Consultando status da GPU…", 15, Color.WHITE);
 
         // Auxiliar de ligação: checklist de etapas + progresso.
@@ -596,9 +596,12 @@ public class StudioActivity extends Activity {
         boolean transitioning = gpuIsTransitioning();
         boolean ready = "ready".equals(state) || "ready".equals(stage);
         boolean error = "error".equals(state) || "error".equals(stage);
-        double price = gpuStatus == null ? 0.35
-                : gpuStatus.optDouble("price_usd_hour", 0.35);
-        if (price <= 0) price = 0.35;
+        double price = gpuStatus == null ? 0.34
+                : gpuStatus.optDouble("price_usd_hour", 0.34);
+        if (price <= 0) price = 0.34;
+        String gpuName = gpuStatus == null ? "RTX 4090 Community"
+                : gpuStatus.optString("gpu", "RTX 4090 Community");
+        if (gpuName.isEmpty()) gpuName = "RTX 4090 Community";
         long baseSecs = gpuStatus == null ? 0
                 : gpuStatus.optLong("session_seconds", 0);
         long secs = baseSecs + (gpuStatusAtMs > 0
@@ -621,7 +624,7 @@ public class StudioActivity extends Activity {
         }
         if (gpuTitleText != null) {
             gpuTitleText.setText(String.format(Locale.US,
-                    "GPU RunPod — RTX 4090 Community · US$ %.2f/h", price));
+                    "GPU RunPod — %s · US$ %.2f/h", gpuName, price));
         }
 
         // Painel auxiliar: visível ligando, pronta ou em erro.
@@ -952,10 +955,12 @@ public class StudioActivity extends Activity {
                     });
         } else {
             confirm("Ligar a GPU?",
-                    "Vai começar a cobrar ~US$ 0,35/h (RTX 4090 Community) "
-                            + "até você desligar. O auxiliar mostra cada "
-                            + "etapa (criar Pod, instalar, baixar modelos) "
-                            + "e o botão DESLIGAR fica sempre visível.",
+                    "Vai começar a cobrar ~US$ 0,34/h (RTX 4090 Community) "
+                            + "até você desligar. Se a 4090 estiver sem GPU "
+                            + "livre, liga uma reserva mais avançada "
+                            + "(RTX 5090, até US$ 0,69/h) e o app mostra "
+                            + "qual ligou. O botão DESLIGAR fica sempre "
+                            + "visível.",
                     new Runnable() {
                         @Override public void run() {
                             startGpu();
@@ -987,7 +992,7 @@ public class StudioActivity extends Activity {
                             gpuStatus.optDouble("balance_usd"));
                 }
                 optimistic.put("price_usd_hour",
-                        gpuStatus.optDouble("price_usd_hour", 0.35));
+                        gpuStatus.optDouble("price_usd_hour", 0.34));
             }
             gpuStatus = optimistic;
             gpuStatusAtMs = System.currentTimeMillis();

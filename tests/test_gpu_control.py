@@ -178,3 +178,111 @@ class TestGpuControl(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CAPACITY = Resp(400, text='{"detail":"There are not enough free GPUs '
+                          'on the host machine to start this pod."}')
+CATALOG = Resp(200, {"gpus": [
+    {"id": "NVIDIA GeForce RTX 5090", "price": {"community": 0.69}},
+    {"id": "NVIDIA RTX A6000", "price": {"community": 0.33}},
+    {"id": "NVIDIA RTX 5000 Ada Generation",
+     "price": {"community": 0.49}}]})
+
+
+class TestGpuFallbackChain(unittest.TestCase):
+    def setUp(self):
+        os.environ["RUNPOD_API_KEY"] = "chave-teste"
+        os.environ.pop("RUNPOD_POD_ID", None)
+        gpu_control._save_state({})
+
+    def _creates(self, http):
+        return [c[2] for c in http.calls
+                if c[0] == "POST" and c[1].endswith("/v2/pods")]
+
+    def test_4090_sem_gpu_liga_reserva_5090(self):
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF]}),
+            ("POST", "/v2/pods/pod123/action"): CAPACITY,
+            ("GET", "/catalog/gpus"): CATALOG,
+            ("POST", "/v2/pods"): Resp(201, {"id": "pod5090"}),
+        })
+        r = gpu_control.start(http=http)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["pod_id"], "pod5090")
+        self.assertTrue(r["reserve"])
+        self.assertIn("5090", r["gpu"])
+        self.assertEqual(r["price_usd_hour"], 0.69)
+        creates = self._creates(http)
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0]["gpu"]["id"],
+                         "NVIDIA GeForce RTX 5090")
+        self.assertEqual(creates[0]["cloud"], "COMMUNITY")
+        self.assertEqual(creates[0]["mounts"]["persistent"]["size"], 100)
+        # 4090 original preservada como 1ª opção, nunca apagada
+        state = gpu_control._load_state()
+        self.assertEqual(state["pods"]["rtx4090"], "pod123")
+        self.assertEqual(state["pods"]["rtx5090"], "pod5090")
+        self.assertEqual(state["active_gpu_key"], "rtx5090")
+        # tentou a 4090 3x antes da reserva (1 + 2 retries)
+        tries = [c for c in http.calls
+                 if c[1].endswith("/v2/pods/pod123/action")]
+        self.assertEqual(len(tries), 3)
+
+    def test_5090_sem_gpu_cai_para_a6000(self):
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF]}),
+            ("POST", "/v2/pods/pod123/action"): CAPACITY,
+            ("GET", "/catalog/gpus"): CATALOG,
+            ("POST", "/v2/pods"): [CAPACITY, Resp(201, {"id": "poda6"})],
+        })
+        r = gpu_control.start(http=http)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["pod_id"], "poda6")
+        self.assertIn("A6000", r["gpu"])
+        self.assertEqual(r["price_usd_hour"], 0.33)
+        self.assertEqual([c["gpu"]["id"] for c in self._creates(http)],
+                         ["NVIDIA GeForce RTX 5090", "NVIDIA RTX A6000"])
+
+    def test_teto_de_preco_pula_reserva_cara(self):
+        catalog_caro = Resp(200, {"gpus": [
+            {"id": "NVIDIA GeForce RTX 5090",
+             "price": {"community": 1.39}},
+            {"id": "NVIDIA RTX A6000", "price": {"community": 0.33}}]})
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF]}),
+            ("POST", "/v2/pods/pod123/action"): CAPACITY,
+            ("GET", "/catalog/gpus"): catalog_caro,
+            ("POST", "/v2/pods"): Resp(201, {"id": "poda6"}),
+        })
+        r = gpu_control.start(http=http)
+        self.assertTrue(r["ok"], r)
+        self.assertIn("A6000", r["gpu"])
+        # nunca tentou criar a 5090 acima do teto de US$ 0,69/h
+        self.assertEqual([c["gpu"]["id"] for c in self._creates(http)],
+                         ["NVIDIA RTX A6000"])
+
+    def test_4090_ok_nao_usa_reserva(self):
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF]}),
+            ("POST", "/v2/pods/pod123/action"): Resp(200, POD_ON),
+        })
+        r = gpu_control.start(http=http)
+        self.assertTrue(r["ok"], r)
+        self.assertFalse(r["reserve"])
+        self.assertEqual(self._creates(http), [])
+
+    def test_status_mostra_reserva_e_preco_real(self):
+        pod5090 = {"id": "pod5090", "name": "beyond-studio-gpu-5090",
+                   "status": "RUNNING", "cost": 0.69,
+                   "runtime": {"uptimeInSeconds": 10}}
+        gpu_control._save_state({"pod_id": "pod5090",
+                                 "active_price_usd_hour": 0.69})
+        http = FakeHTTP({
+            ("GET", "/v2/pods"): Resp(200, {"pods": [POD_OFF, pod5090]}),
+            ("GET", "/billing/balance"): BALANCE,
+        })
+        st = gpu_control.status(http=http)
+        self.assertEqual(st["pod_id"], "pod5090")
+        self.assertIn("5090 reserva", st["gpu"])
+        self.assertEqual(st["price_usd_hour"], 0.69)
+        self.assertTrue(st["reserve"])

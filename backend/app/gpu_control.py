@@ -43,6 +43,38 @@ IMAGE = os.getenv(
     # CUDA 12.4: hosts Community com driver 12.6 recusam imagem
     # cuda12.8 ("unsatisfied condition: cuda>=12.8", visto 13 dez 2026).
     "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04")
+# Cadeia de fallback (pedido do usuário 13 dez 2026): 1ª opção é sempre
+# retomar o Pod RTX 4090 (volume/modelos prontos); se o host estiver sem
+# GPU livre após tentativas curtas, cria Pod Community novo com GPU
+# reserva um pouco mais avançada, nesta ordem. Teto de preço rígido:
+# nada acima de US$ 0,69/h nem Secure sem ok explícito do usuário.
+# Preços Community conferidos no catálogo RunPod em 13 dez 2026; na
+# criação o preço é reconferido no catálogo e acima do teto é pulado.
+PRICE_CAP_USD_HOUR = float(os.getenv("RUNPOD_PRICE_CAP_USD_HOUR", "0.69"))
+IMAGE_BLACKWELL = os.getenv(
+    "RUNPOD_IMAGE_BLACKWELL",
+    # RTX 5090 (Blackwell) exige CUDA 12.8+; imagem/driver antigos não
+    # enxergam a placa.
+    "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04")
+GPU_CHAIN = [
+    {"key": "rtx4090", "id": GPU_TYPE, "label": "RTX 4090",
+     "price": PRICE_USD_HOUR, "name": POD_NAME, "reserve": False,
+     "min_cuda": "12.4", "image": IMAGE},
+    {"key": "rtx5090", "id": "NVIDIA GeForce RTX 5090",
+     "label": "RTX 5090", "price": 0.69,
+     "name": "beyond-studio-gpu-5090", "reserve": True,
+     "min_cuda": "12.8", "image": IMAGE_BLACKWELL},
+    {"key": "rtxa6000", "id": "NVIDIA RTX A6000",
+     "label": "RTX A6000", "price": 0.33,
+     "name": "beyond-studio-gpu-a6000", "reserve": True,
+     "min_cuda": "12.4", "image": IMAGE},
+    {"key": "rtx5000ada", "id": "NVIDIA RTX 5000 Ada Generation",
+     "label": "RTX 5000 Ada", "price": 0.49,
+     "name": "beyond-studio-gpu-5000ada", "reserve": True,
+     "min_cuda": "12.4", "image": IMAGE},
+]
+PRIMARY_ATTEMPTS = 3        # tentativas na 4090 antes da reserva
+PRIMARY_RETRY_SECONDS = 30  # 3 tentativas ≈ 90 s, não 15 min
 STATE_FILE = config.DATA_DIR / "gpu_state.json"
 LOG = logging.getLogger("beyond.gpu")
 STAGES = {
@@ -206,6 +238,102 @@ def _find_pod(http, key):
     return None
 
 
+def _entry_label(entry):
+    return (f"{entry['label']} reserva Community" if entry["reserve"]
+            else f"{entry['label']} Community")
+
+
+def _known_pods(http, key):
+    """Pods do Beyond por chave da cadeia (nome conhecido ou id salvo).
+    Nunca toca em Pod de outro nome/projeto (ex.: o Secure antigo)."""
+    pods = _list_pods(http, key)
+    saved = _load_state().get("pods") or {}
+    known = {}
+    for entry in GPU_CHAIN:
+        for pod in pods:
+            if pod.get("name") == entry["name"] or \
+                    (saved.get(entry["key"]) and
+                     pod.get("id") == saved[entry["key"]]):
+                known[entry["key"]] = pod
+                break
+    return known
+
+
+def _entry_for_pod(pod, known=None):
+    if known:
+        for entry in GPU_CHAIN:
+            if known.get(entry["key"], {}).get("id") == pod.get("id"):
+                return entry
+    for entry in GPU_CHAIN:
+        if pod.get("name") == entry["name"]:
+            return entry
+    gpu_id = (pod.get("gpu") or {}).get("id")
+    for entry in GPU_CHAIN:
+        if gpu_id == entry["id"]:
+            return entry
+    return GPU_CHAIN[0]
+
+
+def _catalog_price(http, key, gpu_id):
+    """Preço Community atual no catálogo; None se não der para ler."""
+    try:
+        r = _client(http).get(f"{REST_BASE}/catalog/gpus",
+                              headers=_headers(key))
+        if r.status_code != 200:
+            return None
+        data = r.json()
+        gpus = data.get("gpus") if isinstance(data, dict) else data
+        for gpu in gpus or []:
+            if gpu.get("id") == gpu_id:
+                price = (gpu.get("price") or {}).get("community")
+                return float(price) if price is not None else None
+    except Exception:
+        pass
+    return None
+
+
+def _is_capacity_error(text):
+    t = (text or "").lower()
+    return ("not enough free gpus" in t or "no instances" in t
+            or "out of capacity" in t or "no gpu" in t
+            or "capacity" in t and "gpu" in t)
+
+
+def _remember_known(known):
+    """Registra ids dos Pods conhecidos (4090 original continua 1ª
+    opção nas próximas ligações mesmo se a reserva ligar agora)."""
+    if not known:
+        return
+    state = _load_state()
+    pods = state.get("pods") or {}
+    for entry in GPU_CHAIN:
+        pod = known.get(entry["key"])
+        if pod and pod.get("id"):
+            pods[entry["key"]] = pod["id"]
+            if not entry["reserve"]:
+                state["primary_pod_id"] = pod["id"]
+    state["pods"] = pods
+    _save_state(state)
+
+
+def _record_active(entry, pod_id, price):
+    state = _load_state()
+    pods = state.get("pods") or {}
+    pods[entry["key"]] = pod_id
+    state.update({"pod_id": pod_id, "pods": pods,
+                  "active_gpu_key": entry["key"],
+                  "active_gpu_id": entry["id"],
+                  "active_gpu_label": _entry_label(entry),
+                  "active_price_usd_hour": price,
+                  "active_reserve": entry["reserve"],
+                  "started_at": time.time(), "last_action": "start"})
+    if not entry["reserve"]:
+        state["primary_pod_id"] = pod_id
+    _save_state(state)
+    _write_env("RUNPOD_POD_ID", pod_id)
+    return state
+
+
 def _balance(http, key):
     """Saldo se a chave tiver billing:read; senão None (sem erro)."""
     try:
@@ -235,14 +363,19 @@ def _session(state):
     started = state.get("started_at")
     if not started:
         return 0, 0.0
+    price = state.get("active_price_usd_hour") or PRICE_USD_HOUR
     seconds = max(0, int(time.time() - started))
-    return seconds, round(seconds / 3600 * PRICE_USD_HOUR, 4)
+    return seconds, round(seconds / 3600 * price, 4)
 
 
 def status(http=None):
     key = api_key()
+    state = _load_state()
     base = {"price_usd_hour": PRICE_USD_HOUR, "gpu": "RTX 4090 Community",
-            "pod_name": POD_NAME, "configured": bool(key)}
+            "pod_name": POD_NAME, "configured": bool(key),
+            "reserve": False, "price_cap_usd_hour": PRICE_CAP_USD_HOUR,
+            "gpu_chain": [{"label": _entry_label(e), "price": e["price"],
+                           "reserve": e["reserve"]} for e in GPU_CHAIN]}
     if not key:
         return {**base, "state": "no_key", **_stage_fields({}, "no_key"),
                 "instructions": NO_KEY_INSTRUCTIONS,
@@ -250,52 +383,71 @@ def status(http=None):
                 "session_seconds": 0, "session_cost_usd": 0.0,
                 "balance_usd": None}
     try:
-        pod = _find_pod(http, key)
+        known = _known_pods(http, key)
     except Exception as e:
         return {**base, "state": "error", "detail": str(e)[:300],
                 "pod_id": None, "pod_url": None, "comfyui_url": None,
                 "session_seconds": 0, "session_cost_usd": 0.0,
                 "balance_usd": None}
-    if not pod:
-        return {**base, "state": "off", **_stage_fields({}, "off"), "pod_id": None, "pod_url": None,
-                "comfyui_url": None, "session_seconds": 0,
-                "session_cost_usd": 0.0, "balance_usd": _balance(http, key),
+    if not known:
+        return {**base, "state": "off", **_stage_fields({}, "off"),
+                "pod_id": None, "pod_url": None, "comfyui_url": None,
+                "session_seconds": 0, "session_cost_usd": 0.0,
+                "balance_usd": _balance(http, key),
                 "detail": "GPU desligada. Nenhum Pod do Beyond criado ainda; "
                           "Ligar cria o Pod Community RTX 4090 com volume "
                           "persistente em /workspace."}
+    # Pod ativo: o que estiver ligado; senão o último usado; senão a 4090.
+    pod = None
+    for entry in GPU_CHAIN:
+        cand = known.get(entry["key"])
+        if cand and _pod_state(cand) in ("ready", "starting"):
+            pod = cand
+            break
+    if pod is None:
+        for entry in GPU_CHAIN:
+            cand = known.get(entry["key"])
+            if cand and cand.get("id") == state.get("pod_id"):
+                pod = cand
+                break
+    if pod is None:
+        pod = known.get(GPU_CHAIN[0]["key"]) or next(iter(known.values()))
+    entry = _entry_for_pod(pod, known)
+    price = pod.get("cost") or state.get("active_price_usd_hour") \
+        or entry["price"]
+    base.update({"price_usd_hour": price, "gpu": _entry_label(entry),
+                 "pod_name": pod.get("name") or entry["name"],
+                 "reserve": entry["reserve"]})
     st = _pod_state(pod)
-    state = _load_state()
-    if st == "off" and state.get("stage") == "starting" and \
-            globals().get("_retry_thread") is not None and \
-            _retry_thread.is_alive():
-        st = "starting"  # auxiliar tentando retomar (host sem GPU livre)
+    if st == "off" and state.get("stage") in ("starting", "creating") and \
+            globals().get("_fallback_thread") is not None and \
+            _fallback_thread.is_alive():
+        st = "starting"  # auxiliar na cadeia 4090 -> reserva
     pod_id = pod.get("id")
     if http is None and st in ("ready", "starting") and pod_id:
         if _pod_health(http, pod_id):
             st = "ready"
             if state.get("stage") != "ready":
                 state = _set_stage("ready", "Versão forte no ar no Pod.")
-        elif state.get("stage") in ("installing", "downloading_models",
-                                    "creating"):
-            st = "starting"
         else:
             st = "starting"
-            state = {**state, **_stage_fields(state, "starting")}
     seconds, cost = _session(state) if st in ("ready", "starting") else (0, 0.0)
+    detail = {"ready": f"GPU ligada e pronta ({_entry_label(entry)}).",
+              "starting": state.get("stage_detail") or
+                          "GPU ligando (baixando imagem/modelos pode "
+                          "levar minutos na 1ª vez).",
+              "off": "GPU desligada (volume preservado; disco pode "
+                     "custar centavos/dia)."}[st]
     return {**base, "state": st, "pod_id": pod_id,
             **(_stage_fields({}, "off") if st == "off" else
                _stage_fields(state, {"ready": "ready",
                                      "starting": "starting"}[st])),
             "pod_url": f"https://{pod_id}-8000.proxy.runpod.net" if pod_id else None,
             "comfyui_url": f"https://{pod_id}-8188.proxy.runpod.net" if pod_id else None,
-            "cost_per_hr": pod.get("cost") or PRICE_USD_HOUR,
+            "cost_per_hr": price,
             "session_seconds": seconds, "session_cost_usd": cost,
             "balance_usd": _balance(http, key),
-            "detail": {"ready": "GPU ligada e pronta.",
-                       "starting": "GPU ligando (baixando imagem/modelos pode "
-                                   "levar minutos na 1ª vez).",
-                       "off": "GPU desligada (volume preservado; disco pode "
-                              "custar centavos/dia)."}[st]}
+            "detail": detail}
 
 
 def _action(http, key, pod_id, action):
@@ -304,9 +456,155 @@ def _action(http, key, pod_id, action):
                               headers=_headers(key))
 
 
+def _try_entry(http, key, entry, known):
+    """Tenta ligar um elo da cadeia (retomar ou criar).
+    Retorna (ok, pod_id, price, capacity, detail)."""
+    pod = known.get(entry["key"])
+    if pod:
+        if _pod_state(pod) in ("ready", "starting"):
+            return True, pod["id"], pod.get("cost") or entry["price"], \
+                False, f"{_entry_label(entry)} já estava ligada."
+        r = _action(http, key, pod["id"], "start")
+        if r.status_code in (200, 201, 202):
+            return True, pod["id"], pod.get("cost") or entry["price"], \
+                False, (f"Retomando {_entry_label(entry)} "
+                        "(volume/modelos preservados).")
+        LOG.error("RunPod recusou retomar %s: %s %s", entry["label"],
+                  r.status_code, r.text[:500])
+        return False, pod["id"], entry["price"], \
+            _is_capacity_error(r.text), \
+            f"RunPod respondeu {r.status_code}: {r.text[:300]}"
+    # Criar Pod novo: reconfere preço no catálogo e respeita o teto.
+    price = _catalog_price(http, key, entry["id"])
+    if price is None:
+        price = entry["price"]
+    if price > PRICE_CAP_USD_HOUR:
+        LOG.error("%s a US$ %.2f/h acima do teto US$ %.2f/h; pulando",
+                  entry["label"], price, PRICE_CAP_USD_HOUR)
+        return False, None, price, True, \
+            (f"{entry['label']} a US$ {price:.2f}/h passa do teto de "
+             f"US$ {PRICE_CAP_USD_HOUR:.2f}/h; pulando.")
+    body = {
+        "name": entry["name"],
+        "cloud": "COMMUNITY",
+        "gpu": {"id": entry["id"], "count": 1,
+                "minCudaVersion": entry["min_cuda"]},
+        "image": entry["image"],
+        "disk": 50,
+        "mounts": {"persistent": {"size": 100, "path": "/workspace"}},
+        "ports": ["8000/http", "8188/http", "8888/http", "22/tcp"],
+        "env": {"COMFYUI_URL": "http://127.0.0.1:8188",
+                "BEYOND_PUBLIC_TUNNEL": "1"},
+        # args SIMPLES: o args longo com aspas aninhadas foi recusado
+        # com 400 pela API em 13 dez 2026; a instalação automática é
+        # feita pelo auxiliar (_aux_install) via /exec.
+        "args": "bash -lc 'sleep infinity'",
+    }
+    _set_stage("creating",
+               f"Criando Pod {_entry_label(entry)} "
+               f"(US$ {price:.2f}/h)…")
+    r = _client(http).post(f"{REST_BASE}/pods", json=body,
+                           headers=_headers(key))
+    if r.status_code in (200, 201, 202):
+        return True, r.json().get("id"), price, False, \
+            (f"Pod {_entry_label(entry)} criado. O auxiliar está "
+             "instalando a versão forte automaticamente; acompanhe as "
+             "etapas no app.")
+    LOG.error("RunPod recusou criar %s: %s %s", entry["label"],
+              r.status_code, r.text[:500])
+    return False, None, price, \
+        _is_capacity_error(r.text) or r.status_code in (400, 409, 503), \
+        f"RunPod respondeu {r.status_code}: {r.text[:300]}"
+
+
+def _activate(http, entry, pod_id, price, detail):
+    _record_active(entry, pod_id, price)
+    _set_stage("starting", detail)
+    if http is None:  # produção: auxiliar instala/sobe a versão forte
+        _start_aux(pod_id)
+    return {"ok": True, "state": "starting", "pod_id": pod_id,
+            **_stage_fields(_load_state(), "starting"),
+            "pod_url": f"https://{pod_id}-8000.proxy.runpod.net",
+            "gpu": _entry_label(entry), "reserve": entry["reserve"],
+            "price_usd_hour": price, "detail": detail}
+
+
+def _fallback_chain(http=None, primary_attempts_left=2, sleep_s=30):
+    """4090 sem GPU livre -> tenta de novo curto -> reservas em ordem.
+    Para na primeira que ligar; nunca dois Pods ligados ao mesmo tempo
+    (a cadeia só avança com o elo anterior recusado/desligado)."""
+    key = api_key()
+    primary = GPU_CHAIN[0]
+    for attempt in range(primary_attempts_left):
+        if sleep_s:
+            time.sleep(sleep_s)
+        try:
+            known = _known_pods(http, key)
+            ok, pod_id, price, capacity, detail = _try_entry(
+                http, key, primary, known)
+        except Exception:
+            LOG.exception("fallback: tentativa na 4090 falhou")
+            continue
+        if ok:
+            return _activate(http, primary, pod_id, price, detail)
+        if not capacity:
+            break
+        _set_stage("starting",
+                   "RTX 4090 sem GPU livre no host; tentando de novo "
+                   f"({attempt + 2}/{PRIMARY_ATTEMPTS})…", 15)
+    last_detail = ""
+    for entry in GPU_CHAIN[1:]:
+        _set_stage("starting",
+                   f"RTX 4090 sem GPU livre, tentando reserva mais "
+                   f"avançada: {entry['label']} "
+                   f"(US$ {entry['price']:.2f}/h)…", 20)
+        try:
+            known = _known_pods(http, key)
+            # segurança: se algo ligou nesse meio-tempo, não liga outro
+            for e in GPU_CHAIN:
+                cand = known.get(e["key"])
+                if cand and _pod_state(cand) in ("ready", "starting"):
+                    return _activate(http, e, cand["id"],
+                                     cand.get("cost") or e["price"],
+                                     f"{_entry_label(e)} já estava ligada.")
+            ok, pod_id, price, capacity, detail = _try_entry(
+                http, key, entry, known)
+        except Exception as e:
+            LOG.exception("fallback: reserva %s falhou", entry["label"])
+            last_detail = str(e)[:200]
+            continue
+        if ok:
+            return _activate(
+                http, entry, pod_id, price,
+                f"RTX 4090 sem GPU livre; usando reserva mais avançada "
+                f"{entry['label']} (US$ {price:.2f}/h). " + detail)
+        last_detail = detail
+        LOG.warning("reserva %s não ligou: %s", entry["label"], detail)
+    _set_stage("error",
+               "Nenhuma GPU da cadeia liberou (4090, 5090, A6000, "
+               "5000 Ada). Toque Ligar de novo mais tarde; nada foi "
+               "cobrado enquanto não ligar.")
+    return {"ok": False, "state": "error", "stage": "error",
+            "stage_label": STAGES["error"][0], "progress_pct": None,
+            "detail": "Nenhuma GPU liberou agora. " + last_detail}
+
+
+_fallback_thread = None
+
+
+def _start_fallback():
+    global _fallback_thread
+    if _fallback_thread and _fallback_thread.is_alive():
+        return
+    _fallback_thread = threading.Thread(
+        target=_fallback_chain, daemon=True, name="gpu-fallback")
+    _fallback_thread.start()
+
+
 def start(http=None):
-    """Liga: retoma o Pod existente ou cria um novo. Começa a cobrar.
-    Idempotente e serializado: repetir (retry do app) retorna o mesmo Pod."""
+    """Liga pela cadeia: 4090 primeiro; sem GPU livre, reserva mais
+    avançada. Idempotente e serializado: repetir (retry do app) nunca
+    cria dois Pods nem liga dois ao mesmo tempo."""
     with _ACTION_LOCK:
         return _start_locked(http)
 
@@ -317,92 +615,56 @@ def _start_locked(http=None):
         return {"ok": False, "state": "no_key",
                 "instructions": NO_KEY_INSTRUCTIONS}
     try:
-        pod = _find_pod(http, key)
-        if pod and _pod_state(pod) in ("ready", "starting"):
-            if http is None and not _pod_health(http, pod["id"]):
-                _start_aux(pod["id"])
-            return {"ok": True, "state": _pod_state(pod), "pod_id": pod["id"],
-                    **_stage_fields(_load_state(), "starting"),
-                    "detail": "GPU já estava ligada."}
-        if pod:
-            r = _action(http, key, pod["id"], "start")
-            if r.status_code not in (200, 201, 202):
-                LOG.error("RunPod recusou retomar Pod: %s %s",
-                          r.status_code, r.text[:500])
-                if "not enough free GPUs" in r.text:
-                    # Host Community sem GPU livre agora (o 400 que o
-                    # usuário viu). Auxiliar tenta de novo sozinho.
-                    _set_stage("starting",
-                               "Host sem GPU livre agora; tentando de "
-                               "novo automaticamente…", 15)
-                    if http is None:
-                        _start_retry(pod["id"])
-                    return {"ok": True, "state": "starting",
-                            "pod_id": pod["id"],
-                            **_stage_fields(_load_state(), "starting"),
-                            "detail": "A RunPod está sem GPU livre neste "
-                                      "host agora. O auxiliar vai tentar "
-                                      "de novo sozinho por alguns minutos; "
-                                      "nada é cobrado enquanto não ligar."}
-                _set_stage("error", f"RunPod respondeu {r.status_code}")
-                return {"ok": False, "state": "error", "stage": "error",
-                        "stage_label": STAGES["error"][0],
-                        "progress_pct": None,
-                        "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}
-            pod_id = pod["id"]
-            detail = "Retomando o Pod existente (volume/modelos preservados)."
-        else:
-            body = {
-                "name": POD_NAME,
-                "cloud": "COMMUNITY",
-                "gpu": {"id": GPU_TYPE, "count": 1,
-                        "minCudaVersion": "12.4"},
-                "image": IMAGE,
-                "disk": 50,
-                "mounts": {"persistent": {"size": 100, "path": "/workspace"}},
-                "ports": ["8000/http", "8188/http", "8888/http", "22/tcp"],
-                "env": {"COMFYUI_URL": "http://127.0.0.1:8188",
-                        "BEYOND_PUBLIC_TUNNEL": "1"},
-                # args SIMPLES: o args longo com aspas aninhadas foi
-                # recusado com 400 pela API em 13 dez 2026; a instalação
-                # automática é feita pelo auxiliar (_aux_install) via
-                # /exec, sem depender do comando de boot.
-                "args": "bash -lc 'sleep infinity'",
-            }
-            _set_stage("creating")
-            r = _client(http).post(f"{REST_BASE}/pods", json=body,
-                                   headers=_headers(key))
-            if r.status_code not in (200, 201, 202):
-                LOG.error("RunPod recusou criar Pod: %s %s",
-                          r.status_code, r.text[:500])
-                _set_stage("error", f"RunPod respondeu {r.status_code}")
-                return {"ok": False, "state": "error", "stage": "error",
-                        "stage_label": STAGES["error"][0],
-                        "progress_pct": None,
-                        "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}
-            pod_id = r.json().get("id")
-            detail = ("Pod Community criado. O auxiliar está instalando "
-                      "a versão forte automaticamente; acompanhe as etapas "
-                      "no app.")
+        known = _known_pods(http, key)
+        _remember_known(known)
+        for entry in GPU_CHAIN:  # algo já ligado? retorna ele
+            pod = known.get(entry["key"])
+            if pod and _pod_state(pod) in ("ready", "starting"):
+                if http is None and not _pod_health(http, pod["id"]):
+                    _record_active(entry, pod["id"],
+                                   pod.get("cost") or entry["price"])
+                    _start_aux(pod["id"])
+                return {"ok": True, "state": _pod_state(pod),
+                        "pod_id": pod["id"],
+                        **_stage_fields(_load_state(), "starting"),
+                        "gpu": _entry_label(entry),
+                        "reserve": entry["reserve"],
+                        "price_usd_hour": pod.get("cost") or entry["price"],
+                        "detail": f"{_entry_label(entry)} já estava ligada."}
+        primary = GPU_CHAIN[0]
+        ok, pod_id, price, capacity, detail = _try_entry(
+            http, key, primary, known)
+        if ok:
+            return _activate(http, primary, pod_id, price, detail)
+        if not capacity:
+            _set_stage("error", detail)
+            return {"ok": False, "state": "error", "stage": "error",
+                    "stage_label": STAGES["error"][0],
+                    "progress_pct": None, "detail": detail}
+        # Host da 4090 sem GPU livre: cadeia de fallback.
+        _set_stage("starting",
+                   "RTX 4090 sem GPU livre no host; tentando de novo e, "
+                   "se não liberar, reserva mais avançada…", 15)
+        if http is not None:  # testes: cadeia síncrona, sem espera
+            return _fallback_chain(http=http, primary_attempts_left=2,
+                                   sleep_s=0)
+        _start_fallback()
+        return {"ok": True, "state": "starting", "pod_id": pod_id,
+                **_stage_fields(_load_state(), "starting"),
+                "gpu": _entry_label(primary), "reserve": False,
+                "price_usd_hour": price,
+                "detail": "A RTX 4090 está sem GPU livre neste host. O "
+                          "auxiliar tenta de novo por ~90 s e, se não "
+                          "liberar, liga uma reserva mais avançada "
+                          "(RTX 5090 US$ 0,69/h). Nada é cobrado "
+                          "enquanto não ligar."}
     except Exception as e:
         return {"ok": False, "state": "error", "detail": str(e)[:300]}
-    state = _load_state()
-    state.update({"pod_id": pod_id, "started_at": time.time(),
-                  "last_action": "start"})
-    _save_state(state)
-    if pod_id:
-        _write_env("RUNPOD_POD_ID", pod_id)
-        _set_stage("starting", detail)
-        if http is None:  # produção: auxiliar instala/sobe a versão forte
-            _start_aux(pod_id)
-    return {"ok": True, "state": "starting", "pod_id": pod_id,
-            **_stage_fields(_load_state(), "starting"),
-            "pod_url": f"https://{pod_id}-8000.proxy.runpod.net",
-            "price_usd_hour": PRICE_USD_HOUR, "detail": detail}
 
 
 def stop(http=None):
-    """Desliga (stop). Nunca terminate: volume e modelos ficam."""
+    """Desliga (stop) qualquer Pod do Beyond ligado. Nunca terminate:
+    volumes e modelos ficam para a próxima ligação."""
     with _ACTION_LOCK:
         return _stop_locked(http)
 
@@ -414,28 +676,38 @@ def _stop_locked(http=None):
                 "instructions": NO_KEY_INSTRUCTIONS}
     state = _load_state()
     seconds, cost = _session(state)
+    stopped = []
     try:
-        pod = _find_pod(http, key)
-        if not pod:
-            return {"ok": True, "state": "off", "detail": "Nenhum Pod existe."}
-        if _pod_state(pod) == "off":
-            return {"ok": True, "state": "off", "pod_id": pod["id"],
-                    "detail": "GPU já estava desligada."}
-        r = _action(http, key, pod["id"], "stop")
-        if r.status_code not in (200, 201, 202, 204):
-            return {"ok": False, "state": "error",
-                    "detail": f"RunPod respondeu {r.status_code}: {r.text[:300]}"}
+        known = _known_pods(http, key)
+        if not known:
+            return {"ok": True, "state": "off",
+                    "detail": "Nenhum Pod existe."}
+        for entry in GPU_CHAIN:
+            pod = known.get(entry["key"])
+            if not pod or _pod_state(pod) == "off":
+                continue
+            r = _action(http, key, pod["id"], "stop")
+            if r.status_code not in (200, 201, 202, 204):
+                return {"ok": False, "state": "error",
+                        "detail": f"RunPod respondeu {r.status_code}: "
+                                  f"{r.text[:300]}"}
+            stopped.append(pod["id"])
     except Exception as e:
         return {"ok": False, "state": "error", "detail": str(e)[:300]}
-    state.update({"pod_id": pod["id"], "started_at": None,
-                  "last_action": "stop",
+    state.update({"started_at": None, "last_action": "stop",
                   "last_session_seconds": seconds,
                   "last_session_cost_usd": cost})
     _save_state(state)
-    return {"ok": True, "state": "off", "pod_id": pod["id"],
+    _set_stage("off", "GPU desligada pelo app.")
+    if not stopped:
+        return {"ok": True, "state": "off",
+                "pod_id": state.get("pod_id"),
+                "detail": "GPU já estava desligada."}
+    return {"ok": True, "state": "off", "pod_id": stopped[0],
             "session_seconds": seconds, "session_cost_usd": cost,
             "detail": f"GPU desligada. Sessão de {seconds // 60} min, "
-                      f"custo estimado US$ {cost:.2f}. Volume preservado."}
+                      f"custo estimado US$ {cost:.2f}. Volumes "
+                      "preservados."}
 
 
 def _start_aux(pod_id):
@@ -566,38 +838,3 @@ def _aux_install(pod_id):
         _set_stage("error", f"Auxiliar falhou: {str(e)[:200]}")
 
 
-_retry_thread = None
-
-
-def _start_retry(pod_id):
-    global _retry_thread
-    if _retry_thread and _retry_thread.is_alive():
-        return
-    _retry_thread = threading.Thread(target=_retry_resume, args=(pod_id,),
-                                     daemon=True, name="gpu-retry-resume")
-    _retry_thread.start()
-
-
-def _retry_resume(pod_id):
-    """Retoma o Pod quando o host liberar GPU (até ~15 min)."""
-    key = api_key()
-    for attempt in range(30):
-        time.sleep(30)
-        try:
-            pod = _find_pod(None, key)
-            if pod and _pod_state(pod) in ("ready", "starting"):
-                _start_aux(pod_id)
-                return
-            r = _action(None, key, pod_id, "start")
-            LOG.info("retry retomar Pod (%d): %s", attempt + 1, r.status_code)
-            if r.status_code in (200, 201, 202):
-                state = _load_state()
-                state.update({"pod_id": pod_id, "started_at": time.time()})
-                _save_state(state)
-                _set_stage("starting", "GPU liberou; ligando…", 25)
-                _start_aux(pod_id)
-                return
-        except Exception:
-            LOG.exception("retry de retomada falhou")
-    _set_stage("error", "Host continuou sem GPU livre por 15 min. "
-                        "Toque Ligar de novo mais tarde; nada foi cobrado.")
