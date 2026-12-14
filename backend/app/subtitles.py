@@ -423,7 +423,8 @@ def _caption_events(scenes, style, synced_timings=None):
 
 
 def build_ass(scenes, style, screen_texts=None, aspect="9:16",
-              opening_title="", final_cta="", synced_timings=None):
+              opening_title="", final_cta="", synced_timings=None,
+              overlay_events=None, overlay_style_lines=None):
     """Monta o arquivo ASS completo (legendas + textos na tela)."""
     style = normalize_style(style)
     play_w, play_h = SIZES.get(aspect, SIZES["9:16"])
@@ -480,6 +481,9 @@ def build_ass(scenes, style, screen_texts=None, aspect="9:16",
     for name, sub in screen_styles.values():
         lines.append(_style_line(name, sub, play_w, scale=1.35,
                                  position=sub["position"]))
+    if overlay_events:
+        events.extend(overlay_events)
+    lines += list(overlay_style_lines or [])
     lines += ["", "[Events]",
               "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
               "MarginV, Effect, Text"]

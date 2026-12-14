@@ -101,3 +101,17 @@ real; ACE-Step/clonagem de voz são roadmap GPU.
   7 animações de título/CTA: fade+zoom, slide up, pop elástico, máquina
   de escrever, brilho/varredura, letras caindo, sublinhado animado —
   combináveis com os 6 presets de legenda, com auto-ajuste de tamanho.
+
+## Linguagem cinematográfica sem GPU (14 dez 2026)
+- Ken Burns em TODAS as imagens: zoom lento in/out e panorâmicas
+  suaves discretas; nenhuma imagem parada.
+- Transição principal push-through (zoom rápido + leve desfoque nas
+  pontas, próxima cena começa ampliada e se acomoda); dissolução em
+  cenas calmas, fade preto entre capítulos, flash branco só na supernova.
+- Contador "Light travel time from Earth" subindo a cada marco
+  (Lua 1,3s, Sol 8min20s, centro da galáxia 26.000 anos), configurável.
+- Destaques tipográficos curtos nos números fortes, sincronizados à voz.
+- UMA correção de cor consistente + grão de filme leve + vinheta;
+  sem brilho/glow nem efeitos 3D (realismo).
+- Música ambiente sem batida, quase some no pale blue dot, whoosh
+  sintetizado a cada transição. Flags BEYOND_CINEMATIC_* desligam.

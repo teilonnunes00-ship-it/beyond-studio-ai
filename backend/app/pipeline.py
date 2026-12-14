@@ -7,7 +7,7 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import agents, caption_sync, config, db, subtitles
+from . import agents, caption_sync, cinematic, config, db, subtitles
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -215,8 +215,18 @@ def assemble(pid, prod):
     text_all = " ".join((s.get("narration") or "") for s in scenes).lower()
     english = len(_re.findall(r"\b(the|and|you|earth|sun|minutes|would)\b",
                               text_all)) >= 5
+    bible = db.loads(prod.get("bible_json"), {}) or {}
+    cine_opts = cinematic.normalize_options(bible.get("cinematic"))
+    trans_plan = cinematic.transition_plan(scenes, cine_opts)
+    kind_in = {0: "none"}
+    kind_out = {}
+    for item in trans_plan:
+        kind_in[item["index"]] = item["kind"]
+        kind_out[item["index"] - 1] = item["kind"]
+    width, height = cinematic.SIZES.get(prod.get("aspect", "9:16"),
+                                        cinematic.SIZES["9:16"])
     normalized = []
-    for s in scenes:
+    for pos, s in enumerate(scenes):
         dur = float(s["duration_seconds"])
         src = Path(s["clip_path"])
         probe = subprocess.run(
@@ -229,10 +239,15 @@ def assemble(pid, prod):
                         for st in info.get("streams", []))
         out = workdir / f"scene_{s['idx']:03d}_norm.mp4"
         factor = max(0.25, dur / max(0.1, clip_dur))
-        vf = f"setpts={factor:.4f}*PTS,fps=24,format=yuv420p"
+        # Transição assada nas pontas + UMA grade p/ o vídeo todo.
+        graph = cinematic.video_filtergraph(
+            width, height, dur, kind_in.get(pos, "none"),
+            kind_out.get(pos, "none"), cine_opts, apply_grade=True)
+        graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
         cmd = [config.FFMPEG, "-y", "-i", str(src)]
         if has_audio:
-            cmd += ["-vf", vf, "-af", f"apad,atrim=0:{dur}",
+            cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a",
+                    "-af", f"apad,atrim=0:{dur}",
                     "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
                     "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
         else:
@@ -240,7 +255,8 @@ def assemble(pid, prod):
             scene_audio["voice"] = "en_us_michael" if english else "narrador_ptbr"
             audio, _voice = make_audio(
                 scene_audio, dur, workdir / f"scene_{s['idx']:03d}_audio.wav")
-            cmd += ["-i", str(audio), "-vf", vf, "-map", "0:v", "-map", "1:a",
+            cmd += ["-i", str(audio), "-filter_complex", graph,
+                    "-map", "[v]", "-map", "1:a",
                     "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
                     "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -257,6 +273,35 @@ def assemble(pid, prod):
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
+    if cine_opts.get("whoosh") and trans_plan:
+        try:
+            from . import orchestra as _orch
+            from .voice_humanize import read_wav, write_wav
+            wav = workdir / "base_audio.wav"
+            subprocess.run([config.FFMPEG, "-y", "-v", "error", "-i",
+                            str(base), "-vn", "-ar", "44100", str(wav)],
+                           check=True, capture_output=True, text=True)
+            samples, sr = read_wav(wav)
+            if samples.ndim == 1:
+                import numpy as _np
+                samples = _np.stack([samples, samples], axis=1)
+            mixed = cinematic.add_whooshes(
+                samples, [i["at_seconds"] for i in trans_plan
+                          if i["kind"] != "none"],
+                sr=sr, gain_db=cine_opts.get("whoosh_gain_db", -18.0))
+            write_wav(wav, mixed, sr)
+            remux = workdir / "final_base_whoosh.mp4"
+            subprocess.run([config.FFMPEG, "-y", "-v", "error", "-i",
+                            str(base), "-i", str(wav), "-map", "0:v",
+                            "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+                            "-b:a", "160k", "-shortest", str(remux)],
+                           check=True, capture_output=True, text=True)
+            remux.replace(base)
+            db.event(pid, "Editor",
+                     f"Whoosh em {len(trans_plan)} transição(ões); "
+                     f"transições: {[i['kind'] for i in trans_plan]}.")
+        except Exception as e:  # whoosh nunca derruba a produção
+            db.event(pid, "Editor", f"Whoosh não aplicado: {e}")
     srt = workdir / "final.srt"
     srt.write_text(make_srt(scenes), encoding="utf-8")
     output = workdir / "final.mp4"
@@ -265,7 +310,9 @@ def assemble(pid, prod):
     texts = subtitles.normalize_screen_texts(db.loads(prod.get("screen_texts_json"), []))
     opening = (prod.get("opening_title") or "").strip()
     cta = (prod.get("final_cta") or "").strip()
-    if (style and style.get("enabled")) or texts or opening or cta:
+    overlay, overlay_styles = cinematic.overlay_events(
+        scenes, cine_opts)
+    if (style and style.get("enabled")) or texts or opening or cta or overlay:
         ass = workdir / "legendas.ass"
         # Agente de Sincronia: tempos reais da voz (Whisper) alinhados ao
         # roteiro; fallback proporcional registrado no diário.
@@ -273,11 +320,16 @@ def assemble(pid, prod):
             scenes, base, language="en" if english else "pt")
         db.event(pid, "Agente de Sincronia",
                  f"Legenda: {sync_report['method']} — {sync_report['detail']}")
+        # Destaques sincronizados à voz real quando há tempos do Whisper.
+        overlay, _ = cinematic.overlay_events(
+            scenes, cine_opts, synced_timings=synced)
         ass.write_text(subtitles.build_ass(
             scenes, style or subtitles.default_style(), texts,
             aspect=prod.get("aspect", "9:16"),
             opening_title=opening, final_cta=cta,
-            synced_timings=synced), encoding="utf-8")
+            synced_timings=synced, overlay_events=overlay,
+            overlay_style_lines=cinematic.overlay_style_lines(width)),
+            encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
     else:
         import shutil

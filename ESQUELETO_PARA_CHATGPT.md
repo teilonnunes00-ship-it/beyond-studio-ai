@@ -116,3 +116,12 @@ Site: teilonnunes00-ship-it.github.io/beyond-studio-ai
   7 animações de título/CTA: fade+zoom, slide up, pop elástico, máquina
   de escrever, brilho/varredura, letras caindo, sublinhado animado —
   combináveis com os 6 presets de legenda, com auto-ajuste de tamanho.
+
+## Linguagem cinematográfica sem GPU (14 dez 2026)
+- Ken Burns em TODAS as imagens (zoom in/out, panorâmicas discretas).
+- Push-through como transição principal; dissolução calma, fade preto
+  entre capítulos, flash branco só na supernova.
+- Contador "Light travel time from Earth" por marcos configuráveis;
+  destaques nos números fortes sincronizados à narração.
+- Grade única + grão leve + vinheta, sem glow/3D. Música ambiente sem
+  batida, duck especial no pale blue dot, whoosh nas transições.

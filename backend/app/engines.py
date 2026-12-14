@@ -17,7 +17,7 @@ _comfy_token = os.getenv("COMFYUI_TOKEN", "")
 _http = httpx.Client(trust_env=False, headers=(
     {"Authorization": f"Bearer {_comfy_token}"} if _comfy_token else {}))
 from PIL import Image, ImageDraw, ImageFont
-from . import config
+from . import cinematic, config
 
 # Tamanho FINAL do previz local. (A entrada do Wan/ComfyUI é outra conta:
 # o VAE do Wan 2.2 devolve o dobro do pedido — ver presets.py, que já
@@ -519,7 +519,8 @@ def make_audio(scene, duration, out_path: Path):
         orchestra.render_scene_audio(
             scene, duration, out_path, voice_path=narration,
             seed=int(scene.get("seed") or 42),
-            search_banks=config.ORCHESTRA_BANKS)
+            search_banks=config.ORCHESTRA_BANKS,
+            ambient=cinematic.normalize_options().get("ambient_music", True))
         return out_path, bool(narration)
     except Exception:
         return _chord_bed(scene, duration, out_path, narration=narration)
@@ -583,11 +584,12 @@ class LocalPreviewEngine:
                                  burn_caption=burn_caption)
         audio, has_voice = make_audio(scene, duration, workdir / f"scene_{scene['idx']:03d}.wav")
         clip = workdir / f"scene_{scene['idx']:03d}.mp4"
-        frames = max(24, int(duration * 24))
-        zoom = "min(zoom+0.0009,1.13)" if scene["idx"] % 2 == 0 else "max(1.13-0.0009*on,1.0)"
-        vf = (f"scale={w*2}:{h*2},zoompan=z='{zoom}':d={frames}:"
-              f"x='iw/2-(iw/zoom/2)+(on/{frames}-0.5)*iw*0.035':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24,"
-              f"fade=t=in:st=0:d=0.4,fade=t=out:st={max(0, duration-0.4)}:d=0.4,format=yuv420p")
+        # Ken Burns em todas as imagens (zoom in/out, panorâmicas);
+        # transições/grade são assadas na montagem (cinematic.py).
+        movement = cinematic.movement_for_scene(scene, scene["idx"])
+        vf = (cinematic.cover_scale_filter(w, h) + ","
+              + cinematic.ken_burns_filter(w, h, duration, movement)
+              + ",format=yuv420p")
         _run([config.FFMPEG, "-y", "-loop", "1", "-i", str(keyframe), "-i", str(audio),
               "-vf", vf, "-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",
               "-crf", "21", "-c:a", "aac", "-b:a", "128k", "-shortest", str(clip)])

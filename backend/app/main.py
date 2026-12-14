@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
+from . import agents, auth, cinematic, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -178,6 +178,12 @@ class OrchestraPlanIn(BaseModel):
     duration_seconds: float = Field(default=60, ge=1, le=1800)
     search_banks: bool = True
     humanize_amount: float = Field(default=0.10, ge=0, le=0.30)
+
+@app.get("/api/cinematic/capabilities")
+def cinematic_capabilities(user=Depends(guarded_user)):
+    """Linguagem cinematográfica sem GPU: Ken Burns, push-through,
+    contador de tempo de luz, destaques, grade única, whoosh."""
+    return cinematic.capabilities()
 
 @app.post("/api/orchestra/plan")
 def orchestra_plan(data: OrchestraPlanIn, user=Depends(auth.current_user)):

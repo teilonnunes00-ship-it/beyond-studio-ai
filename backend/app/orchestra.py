@@ -309,7 +309,7 @@ def _tone(freq, dur, sr, brightness, attack=0.4, decay_tau=None):
 
 
 def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
-                   arc=None):
+                   arc=None, ambient=False):
     """Compõe melodia original livre no clima pedido (stereo, 44,1 kHz).
 
     Pads de acorde + baixo + melodia em passeio aleatório semeado dentro
@@ -327,6 +327,10 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
     right = np.zeros(n, dtype=np.float32)
     beat = 60.0 / p["bpm"]
     bar = beat * 4
+    if ambient:
+        # Ambiente sem batida: acordes longos que respiram, sem melodia
+        # ritmada nem pulso de baixo (pedido do Teilon, 14 dez 2026).
+        bar = max(bar * 2, 8.0)
     scale = p["scale"]
     # arco: intensidade por trecho (início suave -> clímax -> fim suave)
     def arc_gain(t):
@@ -361,7 +365,10 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
         t0 += bar
         bar_i += 1
     # melodia: passeio na escala, ritmo por densidade do clima
+    # (no modo ambiente não há melodia: só pads longos, sem batida)
     step = beat / (2 if p["density"] > 0.75 else 1)
+    if ambient:
+        step = duration + 1  # pula o laço da melodia
     degree_idx = len(scale) // 2
     t = beat  # entra depois do primeiro acorde
     while t < duration - step:
@@ -398,7 +405,8 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
             "bpm": p["bpm"], "scale_semitones": scale,
             "license": "Composição original Beyond Studio AI (livre de direitos)",
             "creator": "Agente de Orquestra (síntese procedural)",
-            "title": f"Melodia original — {spec['label']}",
+            "title": f"{'Ambiente' if ambient else 'Melodia'} original — {spec['label']}",
+            "ambient_no_beat": bool(ambient),
             "page": "", "seed": seed, "intensity": intensity}
     if out_path:
         write_wav(out_path, stereo, SR)
@@ -459,7 +467,8 @@ def ducking_gain(voice_stereo, base_db=-16.0, duck_db=-9.0, sr=SR):
 
 
 def mix_with_ducking(voice_path, music, out_path, duration=None,
-                     base_db=-16.0, duck_db=-9.0, fade_seconds=0.8):
+                     base_db=-16.0, duck_db=-9.0, fade_seconds=0.8,
+                     quiet_windows=None, quiet_db=-24.0):
     """Voz + trilha (arquivo ou amostras stereo) com ducking e fades.
 
     A voz manda: trilha em ``base_db`` nas pausas e ``base+duck`` dB
@@ -481,6 +490,18 @@ def mix_with_ducking(voice_path, music, out_path, duration=None,
         music = np.tile(music, (reps, 1))
     music = music[:n]
     gain = ducking_gain(voice, base_db=base_db, duck_db=duck_db)
+    for win_start, win_end in (quiet_windows or []):
+        # Duck especial (ex.: pale blue dot): música quase some, com
+        # entrada/saída suaves de 1,5s para não cortar de repente.
+        i0, i1 = int(win_start * SR), min(n, int(win_end * SR))
+        if i1 <= i0:
+            continue
+        target = gain[i0:i1] * (10 ** (quiet_db / 20.0))  # relativo à base
+        ramp = int(1.0 * SR)
+        env = np.ones(i1 - i0, dtype=np.float32)
+        env[:ramp] = np.linspace(1, 0, min(ramp, len(env)))
+        env[-ramp:] = np.linspace(0, 1, min(ramp, len(env)))
+        gain[i0:i1] = gain[i0:i1] * (1 - env) + target * env
     mix = voice + music * gain.reshape(-1, 1)
     fade = int(min(fade_seconds, n / SR / 4) * SR)
     if fade > 0:
@@ -504,7 +525,7 @@ def mix_with_ducking(voice_path, music, out_path, duration=None,
 
 
 def render_scene_audio(scene, duration, out_path, voice_path=None,
-                       seed=42, search_banks=False):
+                       seed=42, search_banks=False, ambient=False):
     """Áudio de uma cena: clima da cena -> melodia composta (ou banco,
     se search_banks) -> mix com a voz e ducking. Sem voz, só a trilha."""
     text = " ".join(str(scene.get(k) or "") for k in
@@ -530,7 +551,8 @@ def render_scene_audio(scene, duration, out_path, voice_path=None,
             except Exception:
                 samples = None
     if samples is None:
-        _, meta = compose_melody(mood, duration, seed=seed, intensity=intensity)
+        _, meta = compose_melody(mood, duration, seed=seed, intensity=intensity,
+                                 ambient=ambient)
         samples, track_meta = meta.pop("samples"), meta
     if voice_path and Path(voice_path).exists():
         mix_with_ducking(voice_path, samples, out_path, duration=duration)
