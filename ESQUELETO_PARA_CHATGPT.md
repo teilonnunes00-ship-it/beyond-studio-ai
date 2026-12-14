@@ -1,0 +1,87 @@
+# BEYOND STUDIO AI — Esqueleto do projeto
+
+Plataforma própria de geração de vídeo com IA: transforma uma ideia ou
+roteiro em vídeo completo (5–30 min ou testes de 30s–1min), com
+personagens consistentes, narração, música, legendas animadas e edição.
+Modelos abertos/gratuitos, sem depender de uma única API comercial.
+Dono e único usuário: Teilon.
+
+## Arquitetura (3 peças)
+1. LAUNCHER (site fixo, estático, GitHub Pages)
+   - Página única HTML/CSS/JS (PWA), sem servidor.
+   - Pede a chave do RunPod 1x, guarda só no navegador do usuário.
+   - Botões LIGAR/DESLIGAR GPU, saldo, timer, custo acumulado,
+     etapas com % e botão "Entrar no estúdio da GPU".
+   - Chama a API do RunPod direto do navegador (api.runpod.io/v2).
+2. ESTÚDIO NA GPU (versão forte, dentro do Pod RunPod)
+   - Backend FastAPI (Python) + fila de produções + SQLite.
+   - ComfyUI com Wan 2.2 (vídeo) e FLUX.1-schnell (keyframes).
+   - Modelos (~45GB) em volume persistente: baixa 1x por Pod.
+   - Auto-desliga ao fim da fila; desligar manual sempre disponível.
+3. MODO SEM GPU (local, custo US$0)
+   - Bancos livres: Pixabay, NASA, Wikimedia, Internet Archive, Openverse.
+   - Imagens/vídeos reais + Ken Burns + filtro de cor saturado/brilhante.
+   - Previz animado para storyboard.
+
+## GPU (RunPod Community, teto US$0,69/h)
+Cadeia: L40 48GB (padrão, já instalada) → RTX 4090 → RTX 5090 →
+RTX A6000 → RTX 5000 Ada → RTX 3090 Ti.
+Regras: nunca Secure, nunca duas ligadas, nunca apagar Pod original,
+preço conferido no catálogo antes de criar, cobrança por hora ligada.
+
+## Os 8 agentes
+Roteirista · Diretor · Diretor de Arte · Continuidade (ficha fixa de
+personagem) · Produtor Visual · Diretor de Áudio · Editor · QC.
+
+## Modelos por etapa
+- Roteiro: Qwen3 (GGUF local) com fallback de motor local
+- Vídeo: Wan 2.2 TI2V-5B/A14B (Apache-2.0); fallback LTX → CogVideoX
+  → SkyReels → Hunyuan → previz/bancos
+- Keyframes/consistência: FLUX.1-schnell (Apache-2.0) → image-to-video
+- Voz: Kokoro-82M (pt-BR e en-US); clonagem futura Chatterbox/Qwen3-TTS
+- Legendas: Whisper + 6 presets animados ASS/libass editáveis
+  (karaokê, pop zoom, máquina de escrever, cinematográfico, bold viral,
+  caixa neon) + textos na tela editáveis sem regenerar
+- Música: bancos CC (Openverse/Freesound); ACE-Step no roadmap
+- Upscale/interpolação: Real-ESRGAN / RIFE (roadmap GPU)
+
+## Beyond Visual AI (diretor visual inteligente)
+Módulo nativo (docs/BEYOND_VISUAL_AI.md). Regra: planejar primeiro,
+pesquisar nos bancos, gerar só o necessário, edição humana sempre.
+- Planejamento: roteiro/narração → cenas com tipo de material (foto
+  real, vídeo de arquivo, imagem IA, ilustração, CGI/animação,
+  composição), duração, enquadramento e movimento.
+- Bancos primeiro (NASA, Pixabay, Wikimedia, Openverse, Internet
+  Archive): candidato pontuado por relevância/licença/resolução/fonte;
+  origem/autor/licença registrados; IA não substitui material real bom.
+- Geração só do que falta: FLUX/ComfyUI, estilo documentário
+  cinematográfico Beyond Curious, prompt pronto por cena.
+- Storyboard: aprovar/rejeitar, substituir por banco, regenerar,
+  edição por texto, image-to-image/inpainting/outpainting (roadmap UI).
+- Aprovado → animação/montagem/narração/música/legendas; keyframe
+  para vídeo ou composição.
+- Código: backend/app/visual_ai.py · POST /api/visual/plan ·
+  GET /api/visual/capabilities · testes tests/test_visual_ai.py.
+
+## Editor
+Timeline com miniaturas, playhead, troca de cena por vídeo de banco
+com recorte (início+duração), re-render mantendo narração/trilha/
+legendas, desfazer. Presets de geração: rascunho/profissional/cinema
++ estimador de custo por produção.
+
+## Regras do produto
+- Cenas brilhantes e coloridas; nada escuro sem motivo.
+- Custo/saldo visíveis antes e durante; GPU só com ordem do dono.
+- Chaves nunca no chat; chave que gasta saldo só no aparelho.
+- Honestidade: nada de tela fingindo funcionar; limites declarados.
+- Cada plataforma (YouTube/Instagram/Facebook/TikTok) recebe
+  legenda e estratégia próprias.
+
+## Estado atual (13 dez 2026)
+Funcionando: launcher publicado, L40 instalada e testada, produções
+GPU e sem GPU entregues e publicadas, editor, legendas, bancos.
+Pendente: chave RunPod no celular do dono, Pexels (emissão pausada),
+A14B+LightX2V, LoRA de personagem, voz clonada, música gerada,
+sincronia de legenda por palavra (Whisper timestamps).
+Repo: github.com/teilonnunes00-ship-it/beyond-studio-ai (público)
+Site: teilonnunes00-ship-it.github.io/beyond-studio-ai

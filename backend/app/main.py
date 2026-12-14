@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, editor, gpu_control, pipeline, runpod_client, stock, subtitles
+from . import agents, auth, config, db, editor, gpu_control, pipeline, runpod_client, stock, subtitles, visual_ai
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -109,6 +109,45 @@ def stock_search(type: str = "image", q: str = "cinematic city night", limit: in
         return stock.search(type, q, limit=max(1, min(limit, 20)))
     except ValueError as e:
         raise HTTPException(422, str(e))
+
+# ---- BEYOND VISUAL AI (planejamento visual: banco primeiro, IA só no que falta) ----
+class VisualPlanIn(BaseModel):
+    script: str = Field(min_length=1)
+    title: str = ""; aspect: str = "9:16"; style: str = ""
+    target_seconds: float = Field(default=0, ge=0, le=1800)
+    search_banks: bool = True
+    candidates_per_scene: int = Field(default=6, ge=1, le=20)
+
+@app.post("/api/visual/plan")
+def visual_plan(data: VisualPlanIn, user=Depends(auth.current_user)):
+    """Plano visual cena a cena: tipo de material, busca nos bancos com
+    pontuação/licença/atribuição e prompt FLUX só p/ cena sem material
+    adequado. Não gera imagem nem liga GPU — é a etapa de planejamento
+    que alimenta storyboard/animação/montagem."""
+    if data.aspect not in visual_ai.ASPECT_SIZES:
+        raise HTTPException(422, f"Aspecto inválido. Opções: {list(visual_ai.ASPECT_SIZES)}")
+    return visual_ai.plan_visuals(
+        data.script, title=data.title, aspect=data.aspect, style=data.style,
+        target_seconds=data.target_seconds, search_banks=data.search_banks,
+        candidates_per_scene=data.candidates_per_scene)
+
+@app.get("/api/visual/capabilities")
+def visual_capabilities(user=Depends(guarded_user)):
+    """O que o Beyond Visual AI já faz e o que é roadmap (sem fingir)."""
+    return {"module": "BEYOND VISUAL AI",
+            "rule": ("planejar primeiro, pesquisar nos bancos, gerar só o "
+                     "necessário, edição humana em todas as etapas"),
+            "material_types": list(visual_ai.MATERIAL_TYPES),
+            "banks": ["NASA", "Pixabay", "Wikimedia Commons", "Openverse",
+                      "Internet Archive"],
+            "available": ["planejamento visual por cena",
+                          "busca e pontuação de candidatos nos bancos",
+                          "registro de origem/licença/autor",
+                          "prompt FLUX p/ cena sem material adequado"],
+            "roadmap": ["storyboard visual na interface",
+                        "edição por texto / image-to-image",
+                        "inpainting/outpainting",
+                        "geração FLUX em lote do plano aprovado"]}
 
 # ---- usuários ----
 @app.post("/api/auth/register")
