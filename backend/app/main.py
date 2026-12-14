@@ -171,13 +171,13 @@ def drive_bank_sync(user=Depends(auth.current_user)):
 def drive_bank_capabilities(user=Depends(guarded_user)):
     return drive_bank.capabilities()
 
-# ---- AGENTE DE ORQUESTRA (trilha no clima do conteúdo + voz humanizada) ----
+# ---- AGENTE DE ORQUESTRA (só música de fundo; voz original padrão) ----
 class OrchestraPlanIn(BaseModel):
     script: str = Field(min_length=1)
     scenes: list = []
     duration_seconds: float = Field(default=60, ge=1, le=1800)
     search_banks: bool = True
-    humanize_amount: float = Field(default=0.10, ge=0, le=0.30)
+    humanize_amount: float = Field(default=0.0, ge=0, le=0.30)
 
 @app.get("/api/cinematic/capabilities")
 def cinematic_capabilities(user=Depends(guarded_user)):
@@ -189,8 +189,8 @@ def cinematic_capabilities(user=Depends(guarded_user)):
 def orchestra_plan(data: OrchestraPlanIn, user=Depends(auth.current_user)):
     """Plano musical: clima/arco do roteiro, trilha de banco livre
     adequada ou composição própria (incompatível é rejeitada, ex.:
-    música animada num terror), mixagem com ducking e parâmetros da
-    humanização da voz. Não renderiza áudio nem liga GPU."""
+    música animada num terror), mixagem com ducking sob a voz original
+    (humanização desligada por padrão). Não renderiza nem liga GPU."""
     return orchestra.plan_orchestra(
         data.script, scenes=data.scenes,
         duration_seconds=data.duration_seconds,
@@ -205,11 +205,15 @@ def orchestra_capabilities(user=Depends(guarded_user)):
             "moods": {m: spec["label"] for m, spec in orchestra.MOODS.items()},
             "available": ["análise de clima do roteiro/cenas com arco",
                           "trilha de banco livre pontuada por clima/licença",
-                          "composição procedural livre por clima (sem GPU)",
-                          "mixagem com ducking automático sob a narração",
+                          "composição procedural livre por clima (sem GPU): "
+                          "pads em camadas com detune, filtro animado, "
+                          "progressão com extensões/inversões/variação, "
+                          "melodia esparsa só fora da fala, reverb de sala",
+                          "mixagem com ducking suave (lookahead) sob a "
+                          "narração original, loudness consistente",
                           "registro de origem/licença da trilha",
-                          "voz ~10% mais humana (pitch/ritmo, pausas, "
-                          "presença, compressão, sala sutil)"],
+                          "voz original do Kokoro por padrão; humanização "
+                          "é opção explícita, desligada (amount=0)"],
             "voice_humanize": voice_humanize.params(config.VOICE_HUMANIZE),
             "roadmap": ["ACE-Step / música gerada por modelo na GPU",
                         "clonagem de voz (Chatterbox/Qwen3-TTS)",

@@ -1,9 +1,11 @@
-# AGENTE DE ORQUESTRA — trilha no clima do conteúdo + voz mais humana
+# AGENTE DE ORQUESTRA — só música de fundo (voz original padrão)
 
 Pedido do Teilon (13 dez 2026): um agente de orquestra que produza
 melodias livres durante a narração, combinando perfeitamente com o
-conteúdo do vídeo — **nunca música animada num vídeo de terror** — e a
-voz ~10% mais humana. Sem GPU, custo US$0.
+conteúdo do vídeo — **nunca música animada num vídeo de terror**.
+Correção dele (14 dez 2026): **manter a voz original** (antes da
+humanização), **sem personagem neste caminho — só narração** — e
+**melhorar só a música de fundo**. Sem GPU, custo US$0.
 
 ## Como funciona
 
@@ -35,9 +37,14 @@ caixa-preta) lê roteiro e cenas e decide o clima:
    (ex.: "happy upbeat" num terror) é **rejeitada**, não só penalizada;
    licença NC/ND/desconhecida também sai. Abaixo de 0,40, não serve.
 2. **Composição própria** se nada servir: melodia original procedural
-   (pads de acorde + baixo + melodia em passeio semeado na escala do
-   clima, arco de intensidade, stereo, fades). 100% livre de direitos,
-   registrada como "Composição original Beyond Studio AI".
+   melhorada — pads em camadas com detune suave (±cents) e filtro
+   passa-baixa animado, progressões com extensões (7ª/9ª), inversões e
+   variação entre ciclos (sem repetição óbvia), baixo com nota de
+   passagem, **melodia esparsa só fora da fala** (janelas de voz
+   detectadas; no ambiente/documentário são notas longas e raras, sem
+   batida), reverb de sala por convolução e loudness consistente
+   (~−20 dBFS RMS, limitador suave). 100% livre de direitos, registrada
+   como "Composição original Beyond Studio AI".
 3. Origem/licença/autor sempre registrados no plano (`attribution`).
 
 No pipeline de produção o padrão é compor (rápido, sem rede por cena);
@@ -45,20 +52,31 @@ No pipeline de produção o padrão é compor (rápido, sem rede por cena);
 continua tendo prioridade se configurado.
 
 ### 3. Mixagem com ducking (`mix_with_ducking`)
-A trilha fica a −16 dB nas pausas e abaixa mais 9 dB durante a fala
-(envelope RMS de 50 ms, ataque rápido, release lento — sem bombear e
-sem cobrir a primeira sílaba), com fades de entrada/saída.
+A trilha fica a −16 dB nas pausas e abaixa mais 9 dB durante a fala,
+com ducking suave: envelope de 25 ms, lookahead de 120 ms (abaixa
+antes da sílaba), ataque ~90 ms e release ~650 ms em domínio dB,
+ganho interpolado sem degrau — sem bombear e sem cobrir a voz.
+Whoosh de transição discreto (−24 dB, envelope suave, estéreo
+decorrelacionado) em `cinematic.py`; no pale blue dot a música quase
+some (−24 dB relativos).
 
-### 4. Voz ~10% mais humana (`backend/app/voice_humanize.py`)
-Pós-processamento conservador do Kokoro, ligado por padrão
-(`BEYOND_VOICE_HUMANIZE=0.10`; `0` desliga):
+### 4. Voz original por padrão (humanização é só opção)
+Correção do Teilon (14 dez 2026): a narração volta a ser a **voz
+original do Kokoro, sem nenhum processamento por padrão**
+(`BEYOND_VOICE_HUMANIZE` padrão `0`; plano da API idem). O módulo
+`backend/app/voice_humanize.py` continua existindo apenas como opção
+explícita (`BEYOND_VOICE_HUMANIZE=0.10` liga):
 - microvariação de pitch/ritmo por frase (±~1,2%, queda no fim de
   afirmação, subida em pergunta);
 - pausas naturais em pontuação (vírgula 70 ms … reticências 260 ms);
 - EQ de presença (+2,5 dB em 2–5 kHz, −2 dB de aspereza, corte <80 Hz);
 - compressão suave 2:1 acima de −18 dB;
 - reverberação de sala muito sutil (wet ~4%, decaimento 0,25 s).
-Não muda a identidade da voz — só tira o "robô chapado".
+Não muda a identidade da voz — mas só roda se for pedido.
+Neste caminho também **não há personagem**: documentário/narração não
+ganha protagonista nem ficha; personagem só com ficha cadastrada ou
+pedido explícito no roteiro/projeto (ex.: Fogo no Peito, Espírito do
+Signo).
 
 ## API
 - `POST /api/orchestra/plan` (autenticado): `{script, scenes,
@@ -78,7 +96,8 @@ Não muda a identidade da voz — só tira o "robô chapado".
   orquestra real nem modelo de música (ACE-Step/MusicGen = roadmap GPU).
 - O classificador é por palavras: roteiro irônico ou muito metafórico
   pode cair no clima errado — o plano expõe `matched`/`scores` p/ conferir.
-- A voz continua Kokoro: humanização é pós-processamento leve, não
-  clonagem nem atuação. Voz clonada (Chatterbox/Qwen3-TTS) é roadmap.
+- A voz é a original do Kokoro, sem processamento por padrão;
+  humanização opcional é pós-processamento leve, não clonagem nem
+  atuação. Voz clonada (Chatterbox/Qwen3-TTS) é roadmap.
 - Ducking é por energia da voz, não por palavra; clímax musical
   sincronizado com cortes da timeline é roadmap.

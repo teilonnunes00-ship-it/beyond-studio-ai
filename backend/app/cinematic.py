@@ -17,7 +17,14 @@ Funções:
 6. UMA correção de cor consistente no vídeo todo + grão de filme leve
    + vinheta. Sem brilho/glow nem efeitos 3D (realismo).
 7. Som: música ambiente sem batida (orquestra, modo ambiente), quase
-   some na cena "pale blue dot" e whoosh sintetizado a cada transição.
+   some na cena "pale blue dot" e whoosh discreto nas transições.
+8. AGENTE/DIRETOR DE TRANSIÇÕES (adendo Teilon, 14 dez 2026): varia
+   formato de transição/efeito por cena conforme clima/conteúdo/ritmo
+   para o vídeo não ficar "na mesma tecla" — anti-monotonia (nunca a
+   mesma transição muitas vezes seguidas), Ken Burns variando direção/
+   intensidade, destaques/contador alternando sem poluir, respiros
+   calmos entre momentos fortes e arco de energia. Decisão registrada
+   por cena com motivo; configurável/desligável.
 
 Tudo com padrão sensato e flags para desligar (opções por produção ou
 env BEYOND_CINEMATIC_*=0). As transições são "assadas" nas pontas de
@@ -38,7 +45,9 @@ TRANSITION_SECONDS = 0.45
 DEFAULT_OPTIONS = {
     "ken_burns": True,          # movimento em todas as imagens
     "transitions": True,        # push-through/dissolução/fade/flash
-    "transition": "auto",       # auto|push_through|dissolve|fade_black|flash_white|none
+    "transition": "auto",       # auto|push_through|dissolve|fade_black|flash_white|cut|zoom_punch|whip_pan|focus_blur|none
+    "transition_director": True,  # agente anti-monotonia de transições
+    "max_same_transition": 2,   # nunca repetir a mesma mais que isso
     "counter": True,            # contador Light travel time (só com marcos)
     "counter_label": "Light travel time from Earth",
     "highlights": True,         # destaques nos números fortes
@@ -47,7 +56,7 @@ DEFAULT_OPTIONS = {
     "vignette": True,
     "ambient_music": True,      # música ambiente sem batida
     "whoosh": True,             # whoosh a cada transição
-    "whoosh_gain_db": -18.0,
+    "whoosh_gain_db": -24.0,
     "pale_blue_duck_db": -24.0,  # música quase some no pale blue dot
 }
 
@@ -59,6 +68,7 @@ _ENV_FLAGS = {
     "grade": "BEYOND_CINEMATIC_GRADE",
     "ambient_music": "BEYOND_AMBIENT_MUSIC",
     "whoosh": "BEYOND_WHOOSH",
+    "transition_director": "BEYOND_TRANSITION_DIRECTOR",
 }
 
 
@@ -115,51 +125,56 @@ def movement_for_scene(scene, idx=0):
     return MOVEMENTS[idx % len(MOVEMENTS)]
 
 
-def _zoom_expr(movement, frames, head_push=False, tail_push=False):
+def _zoom_expr(movement, frames, head_push=False, tail_push=False,
+               intensity=1.0, head_zoom=0.20, tail_zoom=0.38):
     """Expressão de zoom do zoompan (variável `on` = frame atual).
 
     Base discreta (1,00–1,12). Push-through: cabeça começa ampliada
     (1,20) e se acomoda em ~0,45s; cauda acelera o zoom nos últimos
     ~0,45s. Zoompan exige z>=1."""
     t = f"(on/{max(frames - 1, 1)})"
+    amount = 0.12 * max(0.3, min(1.6, intensity))
     if movement == "zoom_in":
-        base = f"(1.0+0.12*{t})"
+        base = f"(1.0+{amount:.3f}*{t})"
     elif movement == "zoom_out":
-        base = f"(1.12-0.12*{t})"
+        base = f"({1.0 + amount:.3f}-{amount:.3f}*{t})"
     else:  # panorâmicas: zoom fixo com respiro p/ deslocar
-        base = "1.12"
+        base = f"{1.0 + amount:.3f}"
     expr = base
     trans = max(4, int(TRANSITION_SECONDS * FPS))
     if head_push:
-        expr = f"({expr}+0.20*max(0,1-on/{trans}))"
+        expr = f"({expr}+{head_zoom:.3f}*max(0,1-on/{trans}))"
     if tail_push:
         start = max(0, frames - trans)
-        expr = (f"({expr}+0.38*pow(max(0,(on-{start})/{trans}),2))")
+        expr = (f"({expr}+{tail_zoom:.3f}*pow(max(0,(on-{start})/{trans}),2))")
     return expr
 
 
-def _pan_exprs(movement, frames):
+def _pan_exprs(movement, frames, intensity=1.0):
     """x/y do zoompan: centro + deslocamento suave nas panorâmicas."""
     t = f"(on/{max(frames - 1, 1)}-0.5)"
     x = "iw/2-(iw/zoom/2)"
     y = "ih/2-(ih/zoom/2)"
     if movement == "pan_right":
-        x = f"iw/2-(iw/zoom/2)+{t}*iw*0.045"
+        x = f"iw/2-(iw/zoom/2)+{t}*iw*{0.045 * max(0.3, min(1.6, intensity)):.4f}"
     elif movement == "pan_left":
-        x = f"iw/2-(iw/zoom/2)-{t}*iw*0.045"
+        x = f"iw/2-(iw/zoom/2)-{t}*iw*{0.045 * max(0.3, min(1.6, intensity)):.4f}"
     elif movement == "pan_up":
-        y = f"ih/2-(ih/zoom/2)-{t}*ih*0.045"
+        y = f"ih/2-(ih/zoom/2)-{t}*ih*{0.045 * max(0.3, min(1.6, intensity)):.4f}"
     elif movement == "pan_down":
-        y = f"ih/2-(ih/zoom/2)+{t}*ih*0.045"
+        y = f"ih/2-(ih/zoom/2)+{t}*ih*{0.045 * max(0.3, min(1.6, intensity)):.4f}"
     return x, y
 
 
 def ken_burns_filter(width, height, duration, movement="zoom_in",
-                     head_push=False, tail_push=False):
+                     head_push=False, tail_push=False, intensity=1.0,
+                     head_zoom=0.20, tail_zoom=0.38):
     """Filtro zoompan (entrada já ampliada 2x p/ não serrilhar)."""
     frames = max(24, int(round(duration * FPS)))
-    zoom = _zoom_expr(movement, frames, head_push, tail_push)
-    x, y = _pan_exprs(movement, frames)
+    zoom = _zoom_expr(movement, frames, head_push, tail_push,
+                      intensity=intensity, head_zoom=head_zoom,
+                      tail_zoom=tail_zoom)
+    x, y = _pan_exprs(movement, frames, intensity=intensity)
     return (f"zoompan=z='{zoom}':d={frames}:x='{x}':y='{y}'"
             f":s={width}x{height}:fps={FPS}")
 
@@ -187,76 +202,232 @@ def is_pale_blue_dot(scene):
     return "pale blue dot" in text or "ponto azul" in text
 
 
-def transition_between(prev_scene, next_scene, options=None):
-    """Transição de entrada em next_scene.
+TRANSITION_KINDS = ("push_through", "dissolve", "fade_black",
+                    "flash_white", "cut", "zoom_punch", "whip_pan",
+                    "focus_blur", "none")
+STRONG_KINDS = {"push_through", "zoom_punch", "whip_pan", "flash_white",
+                "cut"}
+BREATH_KINDS = ("dissolve", "focus_blur")
+IMPACT_WORDS = ("impacto", "explosao", "colisao", "de repente", "choque",
+                "impact", "explosion", "collision", "suddenly", "crash",
+                "boom", "detona")
+JOURNEY_WORDS = ("viagem", "voando", "atravessa", "atravessando", "rumo",
+                 "journey", "flying", "through", "travel", "voyage",
+                 "mergulha", "descendo", "subindo")
+REVEAL_WORDS = ("revela", "descobre", "descoberta", "segredo", "reveal",
+                "discover", "discovery", "secret", "finalmente")
+ACTION_WORDS = ("corrida", "perseguicao", "batalha", "velocidade",
+                "chase", "battle", "fast", "speed", "race")
+MYSTERY_WORDS = ("misterio", "desconhecido", "estranho", "oculto",
+                 "mystery", "unknown", "strange", "hidden", "sinal")
 
-    Prioridade: explícita na cena > flash branco (só supernova) >
-    fade preto (troca de capítulo/sequência) > dissolução (cena calma)
-    > push-through (principal)."""
+
+def _explicit_transition(scene):
+    explicit = _norm(scene.get("transition_in") or scene.get("transition"))
+    for name in TRANSITION_KINDS:
+        if name in explicit or name.replace("_", " ") in explicit:
+            return name
+    aliases = {"corte seco": "cut", "corte": "cut", "zoom punch": "zoom_punch",
+               "whip": "whip_pan", "foco": "focus_blur",
+               "desfoque": "focus_blur", "dissolucao": "dissolve"}
+    for key, value in aliases.items():
+        if key in explicit:
+            return value
+    return None
+
+
+def _mandatory_transition(prev_scene, next_scene):
+    """Transições que o diretor não pode trocar: explícita, supernova,
+    capítulo. Devolve (kind, motivo) ou (None, '')."""
+    explicit = _explicit_transition(next_scene)
+    if explicit:
+        return explicit, "transição explícita na cena"
+    if is_supernova(next_scene) or is_supernova(prev_scene or {}):
+        return "flash_white", "flash branco só na supernova"
+    prev_seq = _norm((prev_scene or {}).get("sequence_name"))
+    next_seq = _norm(next_scene.get("sequence_name"))
+    if prev_seq and next_seq and prev_seq != next_seq:
+        return "fade_black", "troca de capítulo/sequência"
+    if next_scene.get("chapter_start") or next_scene.get("chapter"):
+        return "fade_black", "início de capítulo"
+    return None, ""
+
+
+def _energy_for(index, total, scene):
+    """Arco de energia: abre, cresce, clímax, respiro no fim."""
+    pos = index / max(total - 1, 1) if total > 1 else 0.0
+    arc = 0.45 + 0.55 * math.sin(math.pi * min(pos * 1.12, 1.0))
+    mood_intensity = scene.get("music_intensity")
+    if mood_intensity is not None:
+        arc = 0.6 * arc + 0.4 * float(mood_intensity)
+    return round(max(0.15, min(1.0, arc)), 2)
+
+
+def _candidate_transition(scene, energy, index):
+    """Escolha por conteúdo/clima/ritmo antes da regra anti-monotonia."""
+    text = _scene_text(scene)
+    mood = _norm(scene.get("music_mood"))
+    if any(w in text for w in IMPACT_WORDS):
+        return ("cut" if index % 2 else "zoom_punch"), "impacto no conteúdo"
+    if any(w in text for w in CALM_WORDS) or is_pale_blue_dot(scene):
+        return (("dissolve", "focus_blur")[index % 2],
+                "cena calma/pale blue dot pede respiro")
+    if any(w in text for w in ACTION_WORDS) or mood == "acao":
+        return ("whip_pan" if index % 2 else "cut"), "ritmo de ação"
+    if any(w in text for w in REVEAL_WORDS):
+        return "zoom_punch", "revelação/descoberta"
+    if any(w in text for w in MYSTERY_WORDS) or mood in (
+            "misterioso", "terror_suspense"):
+        return (("focus_blur", "dissolve", "push_through")[index % 3],
+                "mistério: foco que se revela, variando")
+    if any(w in text for w in JOURNEY_WORDS) or mood == "epico_espacial":
+        return (("push_through", "focus_blur", "zoom_punch", "dissolve")
+                [index % 4], "viagem em linha reta, variando o formato")
+    if energy < 0.4:
+        return "dissolve", "energia baixa do arco"
+    if energy > 0.82:
+        return (("zoom_punch", "push_through")[index % 2],
+                "clímax do arco de energia")
+    rotation = ("push_through", "focus_blur", "dissolve", "zoom_punch",
+                "push_through", "whip_pan", "dissolve", "focus_blur")
+    return rotation[index % len(rotation)], "variação do diretor (anti-monotonia)"
+
+
+def transition_between(prev_scene, next_scene, options=None):
+    """Transição isolada (compatibilidade): obrigatória > conteúdo."""
     opts = normalize_options(options)
     if not opts["transitions"]:
         return "none"
     forced = opts.get("transition") or "auto"
     if forced != "auto":
         return forced
-    explicit = _norm(next_scene.get("transition_in")
-                     or next_scene.get("transition"))
-    for name in ("push_through", "dissolve", "fade_black", "flash_white"):
-        if name.replace("_", " ") in explicit or name in explicit:
-            return name
-    if is_supernova(next_scene) or is_supernova(prev_scene or {}):
-        return "flash_white"
-    prev_seq = _norm((prev_scene or {}).get("sequence_name"))
-    next_seq = _norm(next_scene.get("sequence_name"))
-    if prev_seq and next_seq and prev_seq != next_seq:
-        return "fade_black"
-    if (next_scene.get("chapter_start") or next_scene.get("chapter")):
-        return "fade_black"
-    text = _scene_text(next_scene)
-    if any(w in text for w in CALM_WORDS):
-        return "dissolve"
-    return "push_through"
+    kind, _ = _mandatory_transition(prev_scene, next_scene)
+    if kind:
+        return kind
+    return _candidate_transition(next_scene, 0.6, 0)[0]
+
+
+def plan_transitions(scenes, options=None):
+    """AGENTE/DIRETOR DE TRANSIÇÕES: decisão por cena, com motivo.
+
+    Anti-monotonia: nunca a mesma transição mais de
+    ``max_same_transition`` vezes seguidas (exceto obrigatórias:
+    explícita/supernova/capítulo), respiro calmo após 2 momentos
+    fortes, Ken Burns variando direção/intensidade, overlay alternando
+    (contador/destaque/respiro sem poluir) e arco de energia.
+    """
+    opts = normalize_options(options)
+    total = len(scenes)
+    decisions, history = [], []
+    strong_streak = 0
+    prev_movement = None
+    milestones = {m["scene_index"] for m in detect_milestones(scenes)} \
+        if opts.get("counter") else set()
+    last_highlight = -10
+    for i, scene in enumerate(scenes):
+        energy = _energy_for(i, total, scene)
+        # movimento: explícito vence; senão rodízio sem repetir direção
+        movement = movement_for_scene(scene, i)
+        if movement == prev_movement:
+            movement = MOVEMENTS[(MOVEMENTS.index(movement) + 3)
+                                 % len(MOVEMENTS)]
+        prev_movement = movement
+        intensity = round(0.65 + 0.6 * energy, 2)
+        # overlay sem poluir: contador tem prioridade; destaque no
+        # máximo em cenas alternadas; respiro não recebe destaque
+        has_highlight = bool(extract_highlights(scene)) \
+            if opts.get("highlights") else False
+        if i in milestones:
+            overlay = "counter"
+        elif has_highlight and i - last_highlight >= 2:
+            overlay = "highlight"
+            last_highlight = i
+        elif energy < 0.4:
+            overlay = "breath"
+        else:
+            overlay = "none"
+        if i == 0:
+            decisions.append({
+                "index": 0, "at_seconds": 0.0, "kind": "none",
+                "reason": "abertura do vídeo", "energy": energy,
+                "movement": movement, "movement_intensity": intensity,
+                "effect": movement, "overlay": overlay, "whoosh": False})
+            continue
+        if not opts["transitions"]:
+            kind, reason = "none", "transições desligadas"
+        elif (opts.get("transition") or "auto") != "auto":
+            kind, reason = opts["transition"], "transição forçada nas opções"
+        else:
+            kind, reason = _mandatory_transition(scenes[i - 1], scene)
+            if not kind:
+                kind, reason = _candidate_transition(scene, energy, i - 1)
+                if opts.get("transition_director", True):
+                    max_same = max(1, int(opts.get("max_same_transition") or 2))
+                    if len(history) >= max_same and all(
+                            h == kind for h in history[-max_same:]):
+                        alt = next(k for k in
+                                   ("focus_blur", "dissolve", "push_through",
+                                    "zoom_punch", "whip_pan", "cut")
+                                   if k != kind)
+                        kind, reason = alt, (
+                            f"anti-monotonia: {max_same}x seguidas na mesma "
+                            "transição, diretor variou")
+                    elif strong_streak >= 2 and kind in STRONG_KINDS:
+                        kind = BREATH_KINDS[i % len(BREATH_KINDS)]
+                        reason = "respiro calmo após momentos fortes"
+        history.append(kind)
+        strong_streak = strong_streak + 1 if kind in STRONG_KINDS else 0
+        decisions.append({
+            "index": i,
+            "at_seconds": round(sum(float(s.get("duration_seconds") or 0)
+                                    for s in scenes[:i]), 3),
+            "kind": kind, "reason": reason, "energy": energy,
+            "movement": movement, "movement_intensity": intensity,
+            "effect": kind, "overlay": overlay,
+            "whoosh": kind not in ("none", "cut", "dissolve")})
+    return decisions
+
+
+def apply_transition_director(scenes, options=None):
+    """Grava as decisões nas cenas (movimento/transição/motivo/energia)
+    para geração e montagem usarem o mesmo plano. Devolve o plano."""
+    decisions = plan_transitions(scenes, options)
+    for scene, decision in zip(scenes, decisions):
+        scene["movement"] = decision["movement"]
+        scene["movement_intensity"] = decision["movement_intensity"]
+        scene["transition_energy"] = decision["energy"]
+        scene["transition_reason"] = decision["reason"]
+        scene["overlay_mode"] = decision["overlay"]
+        if decision["index"] > 0:
+            scene["transition_in"] = decision["kind"]
+    return decisions
 
 
 def transition_plan(scenes, options=None):
-    """Lista de transições entre cenas + tempos (p/ whoosh)."""
-    plan, t = [], 0.0
-    for i, scene in enumerate(scenes):
-        dur = float(scene.get("duration_seconds") or 0)
-        if i > 0:
-            plan.append({"index": i, "at_seconds": round(t, 3),
-                         "kind": transition_between(scenes[i - 1], scene,
-                                                    options)})
-        t += dur
-    return plan
+    """Transições entre cenas (índice >= 1) com motivo/energia/movimento."""
+    return [d for d in plan_transitions(scenes, options) if d["index"] > 0]
 
 
 def bake_transition_filter(kind_in, kind_out, duration):
     """Filtros de ponta (entrada/saída) assados no clipe da cena.
 
     Devolve (filtros_simples, precisa_blur_head, precisa_blur_tail).
-    Dissolução/fade/flash usam fade (dissolução via fade cruzado das
-    pontas na concatenação); push-through usa zoom (no zoompan) +
-    desfoque nas pontas (overlay borrado com alpha)."""
+    Dissolução/fade/flash usam fade; push-through/zoom-punch/whip-pan/
+    focus-blur usam desfoque nas pontas (overlay borrado com alpha);
+    corte seco não assa nada — é corte mesmo."""
     d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
     filters = []
-    blur_head = kind_in == "push_through"
-    blur_tail = kind_out == "push_through"
-    if kind_in == "dissolve":
-        filters.append(f"fade=t=in:st=0:d={d}:color=black")
-    elif kind_in == "fade_black":
-        filters.append(f"fade=t=in:st=0:d={d}:color=black")
-    elif kind_in == "flash_white":
-        filters.append(f"fade=t=in:st=0:d={d}:color=white")
-    if kind_out == "dissolve":
-        filters.append(
-            f"fade=t=out:st={max(0, duration - d):.3f}:d={d}:color=black")
-    elif kind_out == "fade_black":
-        filters.append(
-            f"fade=t=out:st={max(0, duration - d):.3f}:d={d}:color=black")
-    elif kind_out == "flash_white":
-        filters.append(
-            f"fade=t=out:st={max(0, duration - d):.3f}:d={d}:color=white")
+    blur_kinds = ("push_through", "zoom_punch", "whip_pan", "focus_blur")
+    blur_head = kind_in in blur_kinds
+    blur_tail = kind_out in blur_kinds
+    for kind, is_in in ((kind_in, True), (kind_out, False)):
+        if kind in ("dissolve", "fade_black", "flash_white"):
+            color = "white" if kind == "flash_white" else "black"
+            if is_in:
+                filters.append(f"fade=t=in:st=0:d={d}:color={color}")
+            else:
+                filters.append(
+                    f"fade=t=out:st={max(0, duration - d):.3f}:d={d}:color={color}")
     return filters, blur_head, blur_tail
 
 
@@ -464,12 +635,23 @@ def overlay_events(scenes, options=None, synced_timings=None,
                                "{\\pos(48,74)}" +
                                _escape(format_light_time(value))))
     if opts["highlights"]:
+        # Diretor alterna contador/destaque/respiro sem poluir a tela:
+        # destaque no máximo 1 por cena e nunca em cenas seguidas
+        # (explícito na cena sempre vence).
+        decisions = plan_transitions(scenes, opts) \
+            if opts.get("transition_director", True) else []
         t = 0.0
         for i, scene in enumerate(scenes):
             dur = float(scene.get("duration_seconds") or 0)
             synced = (synced_timings or {}).get(i) \
                 if isinstance(synced_timings, dict) else None
-            for label in extract_highlights(scene):
+            labels = extract_highlights(scene)
+            if decisions and not scene.get("highlights"):
+                if decisions[i]["overlay"] != "highlight":
+                    labels = []
+                else:
+                    labels = labels[:1]
+            for label in labels:
                 at = _highlight_time(label, scene, t, synced)
                 end = min(t + dur, at + 2.2)
                 if end - at < 0.5:
@@ -494,32 +676,37 @@ def overlay_style_lines(play_w):
 
 
 # ------------------------------------------------------------------ som
-def synth_whoosh(duration=0.55, sr=44100, seed=7, gain_db=-18.0):
-    """Whoosh sintetizado: ruído filtrado com varredura (sobe e some)."""
+def synth_whoosh(duration=0.7, sr=44100, seed=7, gain_db=-24.0):
+    """Whoosh discreto e integrado: ruído filtrado com varredura lenta,
+    envelope bem suave e estéreo decorrelacionado — costura a transição
+    sem chamar atenção nem competir com narração/música."""
     rng = np.random.default_rng(seed)
     n = int(duration * sr)
     noise = rng.standard_normal(n).astype(np.float32)
     # passa-baixa móvel com janela que abre e fecha (varredura)
     out = np.zeros(n, dtype=np.float32)
     t = np.arange(n) / sr
-    envelope = np.sin(np.pi * np.clip(t / duration, 0, 1)) ** 1.5
+    envelope = np.sin(np.pi * np.clip(t / duration, 0, 1)) ** 2.2
     # suavização progressiva: integra e diferencia (aprox. band-pass)
-    smooth = np.convolve(noise, np.ones(24) / 24, mode="same")
+    smooth = np.convolve(noise, np.ones(64) / 64, mode="same")
     sweep = 0.35 + 0.65 * np.sin(np.pi * np.clip(t / duration, 0, 1))
     out = (noise * (1 - sweep) + smooth * sweep * 2.2) * envelope
     peak = float(np.max(np.abs(out))) or 1.0
     out *= (10 ** (gain_db / 20.0)) / peak
-    return np.stack([out, out * 0.92], axis=1).astype(np.float32)
+    # canal direito levemente atrasado/filtrado: largura sem aspereza
+    right = np.roll(np.convolve(out, np.ones(18) / 18, mode="same"),
+                    int(sr * 0.004))
+    return np.stack([out, right * 0.9], axis=1).astype(np.float32)
 
 
-def add_whooshes(samples, times, sr=44100, gain_db=-18.0):
+def add_whooshes(samples, times, sr=44100, gain_db=-24.0):
     """Soma whooshes (stereo float) nos tempos das transições."""
     out = np.array(samples, dtype=np.float32, copy=True)
     if out.ndim == 1:
         out = np.stack([out, out], axis=1)
     for i, at in enumerate(times):
         whoosh = synth_whoosh(sr=sr, seed=7 + i, gain_db=gain_db)
-        start = int(max(0.0, at - 0.18) * sr)  # começa um tiquinho antes
+        start = int(max(0.0, at - 0.30) * sr)  # entra suave antes do corte
         end = min(len(out), start + len(whoosh))
         if end > start:
             out[start:end] += whoosh[:end - start]
@@ -548,9 +735,16 @@ def _run(cmd):
     return r
 
 
+EFFECT_ZOOMS = {  # (zoom cabeça, zoom cauda) por transição
+    "push_through": (0.20, 0.38), "zoom_punch": (0.34, 0.10),
+    "whip_pan": (0.10, 0.16), "focus_blur": (0.0, 0.0),
+}
+
+
 def image_scene_filtergraph(width, height, duration, movement,
                            kind_in="none", kind_out="none",
-                           options=None, apply_grade=False):
+                           options=None, apply_grade=False,
+                           movement_intensity=1.0):
     """Filtergraph completo de uma cena de imagem (Ken Burns + pontas).
 
     Entrada [0:v] imagem em loop; saída [v]. Push-through ganha overlay
@@ -558,12 +752,15 @@ def image_scene_filtergraph(width, height, duration, movement,
     no pipeline ela é aplicada na montagem final, não por cena."""
     opts = normalize_options(options)
     frames = max(24, int(round(duration * FPS)))
-    head = kind_in == "push_through"
-    tail = kind_out == "push_through"
+    head = kind_in in EFFECT_ZOOMS
+    tail = kind_out in EFFECT_ZOOMS
     base = cover_scale_filter(width, height)
     if opts["ken_burns"]:
-        base += "," + ken_burns_filter(width, height, duration, movement,
-                                       head_push=head, tail_push=tail)
+        base += "," + ken_burns_filter(
+            width, height, duration, movement, head_push=head,
+            tail_push=tail, intensity=movement_intensity,
+            head_zoom=EFFECT_ZOOMS.get(kind_in, (0.20, 0.38))[0],
+            tail_zoom=EFFECT_ZOOMS.get(kind_out, (0.20, 0.38))[1])
     else:
         base += f",scale={width}:{height},fps={FPS}"
     fades, blur_head, blur_tail = bake_transition_filter(
@@ -599,12 +796,14 @@ def image_scene_filtergraph(width, height, duration, movement,
 
 def render_image_clip(image_path, out_path, duration, aspect="16:9",
                       movement="zoom_in", kind_in="none", kind_out="none",
-                      options=None, apply_grade=False):
+                      options=None, apply_grade=False,
+                      movement_intensity=1.0):
     """Imagem -> clipe mudo com Ken Burns + transição assada."""
     width, height = SIZES.get(aspect, SIZES["16:9"])
     graph = image_scene_filtergraph(width, height, duration, movement,
                                     kind_in, kind_out, options,
-                                    apply_grade=apply_grade)
+                                    apply_grade=apply_grade,
+                                    movement_intensity=movement_intensity)
     _run([config.FFMPEG, "-y", "-loop", "1", "-i", str(image_path),
           "-filter_complex", graph, "-map", "[v]", "-t", str(duration),
           "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
@@ -631,17 +830,28 @@ def video_filtergraph(width, height, duration, kind_in="none",
     fades de transição e grade única. Entrada [0:v], saída [v]."""
     opts = normalize_options(options)
     d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
-    # zoom avaliado por frame: cabeça 1,20->1, cauda 1->1,38
+    # zoom avaliado por frame conforme o efeito do diretor
+    head_zoom = EFFECT_ZOOMS.get(kind_in, (0.0, 0.0))[0]
+    tail_zoom = EFFECT_ZOOMS.get(kind_out, (0.0, 0.0))[1]
     zoom = "1"
-    if kind_in == "push_through":
-        zoom = f"(1+0.20*max(0,1-t/{d:.3f}))"
-    if kind_out == "push_through":
-        zoom = (f"({zoom}+0.38*pow(max(0,(t-{duration - d:.3f})/{d:.3f}),2))")
+    if head_zoom:
+        zoom = f"(1+{head_zoom:.2f}*max(0,1-t/{d:.3f}))"
+    if tail_zoom:
+        zoom = (f"({zoom}+{tail_zoom:.2f}*"
+                f"pow(max(0,(t-{duration - d:.3f})/{d:.3f}),2))")
+    # whip pan discreto: deslocamento horizontal rápido nas pontas
+    x_off = "0"
+    if kind_in == "whip_pan":
+        x_off = f"({width}*0.06*max(0,1-t/{d:.3f}))"
+    if kind_out == "whip_pan":
+        x_off = (f"({x_off}-{width}*0.06*"
+                 f"pow(max(0,(t-{duration - d:.3f})/{d:.3f}),2))")
     base = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
             f"crop={width}:{height},"
             f"scale=w='ceil({width}*{zoom}/2)*2':"
             f"h='ceil({height}*{zoom}/2)*2':eval=frame,"
-            f"crop={width}:{height},fps={FPS}")
+            f"crop={width}:{height}:x='(in_w-out_w)/2+{x_off}':"
+            f"y='(in_h-out_h)/2',fps={FPS}")
     fades, blur_head, blur_tail = bake_transition_filter(
         kind_in, kind_out, duration)
     grade = grade_filter(opts) if apply_grade else ""
@@ -675,9 +885,12 @@ def capabilities():
         "module": "CINEMATIC (linguagem sem GPU)",
         "features": [
             "Ken Burns em todas as imagens (zoom in/out, panorâmicas)",
-            "push-through (zoom rápido + desfoque nas pontas)",
-            "dissolução calma / fade preto entre capítulos / "
-            "flash branco só na supernova",
+            "agente/diretor de transições anti-monotonia: push-through, "
+            "dissolução, fade preto, flash só supernova, corte seco, "
+            "zoom punch, whip pan discreto e desfoque de foco por "
+            "clima/conteúdo/ritmo, com motivo registrado por cena",
+            "Ken Burns variando direção/intensidade; respiros calmos "
+            "entre momentos fortes; arco de energia do vídeo",
             "contador Light travel time from Earth por marcos",
             "destaques tipográficos nos números fortes (sincronizados)",
             "correção de cor única + grão leve + vinheta (sem glow/3D)",
@@ -689,7 +902,7 @@ def capabilities():
                    "BEYOND_KEN_BURNS/BEYOND_TRANSITIONS/"
                    "BEYOND_LIGHT_COUNTER/BEYOND_NUMBER_HIGHLIGHTS/"
                    "BEYOND_CINEMATIC_GRADE/BEYOND_AMBIENT_MUSIC/"
-                   "BEYOND_WHOOSH=0",
+                   "BEYOND_WHOOSH/BEYOND_TRANSITION_DIRECTOR=0",
         "limits": [
             "transições assadas nas pontas (preserva duração/sincronia); "
             "dissolução é fade cruzado das pontas, não xfade com overlap",

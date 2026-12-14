@@ -386,7 +386,7 @@ def make_keyframe(scene, characters, aspect, out_path: Path, burn_caption=True):
     if not stock_used:
         horizon = _draw_environment(d, w, h, scene, top, bottom, accent, rng)
 
-    chars = characters or [{"name": "Protagonista", "color": "#7a1f2b"}]
+    chars = characters or []  # narração/documentário: nenhum personagem desenhado
     humans = [c for c in chars if not _is_flame(c)][:3]
     flames = [c for c in chars if _is_flame(c)][:2]
     ground = h * 0.815
@@ -479,8 +479,9 @@ def _run(cmd):
     return r
 
 def _tts_voice(scene, duration, out_path):
-    """Narração via TTS_COMMAND + humanização leve da voz (padrão 10%,
-    BEYOND_VOICE_HUMANIZE=0 desliga). None se sem TTS/falha."""
+    """Narração via TTS_COMMAND, voz original sem processamento por
+    padrão. Humanização só com BEYOND_VOICE_HUMANIZE>0 (opção explícita).
+    None se sem TTS/falha."""
     text = (scene.get("dialogue") or scene.get("narration") or "").strip()
     if not (config.TTS_COMMAND and text):
         return None
@@ -505,7 +506,7 @@ def _tts_voice(scene, duration, out_path):
 def make_audio(scene, duration, out_path: Path):
     """Agente de Orquestra: melodia livre no clima da cena (banco livre
     se BEYOND_ORCHESTRA_BANKS=1, senão composição própria) + voz
-    humanizada com ducking. MUSIC_COMMAND legado continua valendo."""
+    original com ducking. MUSIC_COMMAND legado continua valendo."""
     if config.MUSIC_COMMAND:
         music = out_path.with_name(out_path.stem + "_music.wav")
         cmd = config.MUSIC_COMMAND.format(mood=scene.get("music_mood", "contemplativo"),
@@ -586,9 +587,12 @@ class LocalPreviewEngine:
         clip = workdir / f"scene_{scene['idx']:03d}.mp4"
         # Ken Burns em todas as imagens (zoom in/out, panorâmicas);
         # transições/grade são assadas na montagem (cinematic.py).
-        movement = cinematic.movement_for_scene(scene, scene["idx"])
+        movement = scene.get("movement") or cinematic.movement_for_scene(
+            scene, scene["idx"])
         vf = (cinematic.cover_scale_filter(w, h) + ","
-              + cinematic.ken_burns_filter(w, h, duration, movement)
+              + cinematic.ken_burns_filter(
+                  w, h, duration, movement,
+                  intensity=float(scene.get("movement_intensity") or 1.0))
               + ",format=yuv420p")
         _run([config.FFMPEG, "-y", "-loop", "1", "-i", str(keyframe), "-i", str(audio),
               "-vf", vf, "-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",

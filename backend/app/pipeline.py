@@ -55,7 +55,10 @@ def plan(pid):
         return prod, existing
     characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
                       (prod["project_id"],))
-    if not characters:
+    if not characters and agents.explicit_character_request(
+            prod["idea"], prod["script"], characters):
+        # Personagem só com pedido explícito (Fogo no Peito, Espírito do
+        # Signo...). Documentário/narração segue sem protagonista/ficha.
         hero = {"id": db.uid(), "project_id": prod["project_id"], "name": "Protagonista",
                 "role": "protagonista", "age_visual": "28 anos",
                 "appearance": "rosto marcante e expressivo", "hair": "cabelo escuro curto",
@@ -76,14 +79,27 @@ def plan(pid):
     art = agents.diretor_de_arte(prod["style"], prod["aspect"])
     db.event(pid, "Diretor de Arte", f"Estilo {prod['style']}, paleta e grade fixadas.")
     scenes = agents.continuidade(scenes, characters)
-    db.event(pid, "Continuidade", "Identidade, figurino e transições travados na bíblia.")
+    db.event(pid, "Continuidade",
+             "Identidade, figurino e transições travados na bíblia."
+             if characters else
+             "Narração sem personagem: paleta e coerência do tema travadas.")
     scenes = agents.produtor_visual(scenes, characters, art)
-    db.event(pid, "Produtor Visual", "Prompts com ficha de personagem e seeds fixos gerados.")
+    db.event(pid, "Produtor Visual",
+             "Prompts com ficha de personagem e seeds fixos gerados."
+             if characters else
+             "Prompts de narração sem personagem, visual do conteúdo.")
     audio_plan = agents.diretor_de_audio(scenes, characters)
     db.event(pid, "Diretor de Áudio", f"Vozes: {audio_plan['voices']}. {audio_plan['tts']}")
     bible = agents.build_bible(prod["idea"], prod["style"], prod["aspect"],
                                prod["duration_seconds"], characters, origin)
     bible["audio_plan"] = audio_plan
+    # Diretor de transições: varia formato/efeito por cena (anti-monotonia),
+    # decisões com motivo registradas na bíblia.
+    decisions = cinematic.apply_transition_director(scenes)
+    bible["transition_director"] = decisions
+    db.event(pid, "Diretor de Transições",
+             "Variação por cena: " + ", ".join(
+                 f"{d['index'] + 1}:{d['kind']}" for d in decisions))
     for s in scenes:
         db.insert("scenes", {
             "id": db.uid(), "production_id": pid, "idx": s["idx"],
@@ -102,6 +118,10 @@ def plan(pid):
 
 def run_production(pid):
     prod, scenes = plan(pid)
+    # Mesmo plano do diretor na geração (movimento/intensidade por cena)
+    _bible = db.loads(prod.get("bible_json"), {}) or {}
+    cinematic.apply_transition_director(
+        scenes, cinematic.normalize_options(_bible.get("cinematic")))
     characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
                       (prod["project_id"],))
     if prod["engine"] == "auto":
@@ -287,8 +307,8 @@ def assemble(pid, prod):
                 samples = _np.stack([samples, samples], axis=1)
             mixed = cinematic.add_whooshes(
                 samples, [i["at_seconds"] for i in trans_plan
-                          if i["kind"] != "none"],
-                sr=sr, gain_db=cine_opts.get("whoosh_gain_db", -18.0))
+                          if i.get("whoosh")],
+                sr=sr, gain_db=cine_opts.get("whoosh_gain_db", -24.0))
             write_wav(wav, mixed, sr)
             remux = workdir / "final_base_whoosh.mp4"
             subprocess.run([config.FFMPEG, "-y", "-v", "error", "-i",
@@ -298,8 +318,9 @@ def assemble(pid, prod):
                            check=True, capture_output=True, text=True)
             remux.replace(base)
             db.event(pid, "Editor",
-                     f"Whoosh em {len(trans_plan)} transição(ões); "
-                     f"transições: {[i['kind'] for i in trans_plan]}.")
+                     "Diretor de transições: " + "; ".join(
+                         f"cena {i['index'] + 1} {i['kind']} "
+                         f"({i['reason']})" for i in trans_plan))
         except Exception as e:  # whoosh nunca derruba a produção
             db.event(pid, "Editor", f"Whoosh não aplicado: {e}")
     srt = workdir / "final.srt"

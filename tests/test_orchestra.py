@@ -181,3 +181,70 @@ class TestEndpoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCorrecaoTeilon1408(unittest.TestCase):
+    """14 dez 2026: voz original padrão, sem personagem, só música melhor."""
+
+    def test_voz_original_e_padrao(self):
+        import os
+        from backend.app import config
+        if not os.getenv("BEYOND_VOICE_HUMANIZE"):
+            self.assertEqual(config.VOICE_HUMANIZE, 0.0)
+        plan = orchestra.plan_orchestra(EPICO, search_banks=False)
+        self.assertEqual(plan["voice_humanize"]["amount"], 0.0)
+
+    def test_documentario_sem_personagem(self):
+        from backend.app import agents
+        self.assertTrue(agents.narration_only(
+            "documentario", "O mistério dos oceanos", ""))
+        self.assertFalse(agents.narration_only(
+            "serie", "Fogo no Peito: Caio e Brasa", ""))
+        scenes, _ = agents.roteirista(
+            "Mistérios do oceano profundo", "", 30, [], "documentario")
+        scenes = agents.diretor(scenes, 30)
+        scenes = agents.continuidade(scenes, [])
+        scenes = agents.produtor_visual(
+            scenes, [], agents.diretor_de_arte("documentario", "16:9"))
+        for s in scenes:
+            self.assertEqual(s["character_names"], [])
+            self.assertIn("no character", s["prompt"])
+            self.assertNotIn("Protagonista", s["prompt"] + s["narration"])
+
+    def test_musica_melhorada_metadados_e_loudness(self):
+        _, meta = orchestra.compose_melody(
+            "epico_espacial", 12, ambient=True,
+            speech_windows=[(0.0, 8.0)])
+        q = meta["quality"]
+        self.assertTrue(q["layered_pads_detune"])
+        self.assertTrue(q["animated_lowpass"])
+        self.assertTrue(q["chord_extensions_inversions"])
+        self.assertTrue(q["progression_variation"])
+        self.assertTrue(q["room_reverb"])
+        self.assertTrue(q["melody_only_outside_speech"])
+        self.assertAlmostEqual(q["loudness_rms_dbfs"], -20.0, delta=1.5)
+        self.assertLessEqual(float(np.max(np.abs(meta["samples"]))), 0.96)
+
+    def test_melodia_esparsa_nao_pisa_na_fala(self):
+        # fala cobrindo tudo: nenhuma nota de melodia pode entrar
+        _, meta = orchestra.compose_melody(
+            "misterioso", 10, ambient=True, speech_windows=[(0.0, 10.0)])
+        self.assertEqual(meta["quality"]["sparse_melody_notes"], 0)
+
+    def test_ducking_suave_sem_degrau(self):
+        sr = 44100
+        voice = np.zeros((sr * 4, 2), dtype=np.float32)
+        t = np.arange(sr * 2) / sr
+        voice[sr:sr * 3] = (0.5 * np.sin(2 * np.pi * 220 * t)).reshape(-1, 1)
+        gain = orchestra.ducking_gain(voice)
+        self.assertLess(float(np.max(np.abs(np.diff(gain)))), 0.002)
+        # lookahead: já abaixou um pouco antes da fala começar
+        self.assertLess(float(gain[sr - int(sr * 0.05)]),
+                        float(gain[sr // 2]))
+
+    def test_whoosh_discreto(self):
+        from backend.app import cinematic
+        w = cinematic.synth_whoosh()
+        self.assertLessEqual(float(np.max(np.abs(w))),
+                             10 ** (-23 / 20.0))
+        self.assertEqual(cinematic.DEFAULT_OPTIONS["whoosh_gain_db"], -24.0)

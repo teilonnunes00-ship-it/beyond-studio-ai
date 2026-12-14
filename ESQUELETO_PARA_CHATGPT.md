@@ -38,8 +38,9 @@ personagem) · Produtor Visual · Diretor de Áudio · Editor · QC.
 - Vídeo: Wan 2.2 TI2V-5B/A14B (Apache-2.0); fallback LTX → CogVideoX
   → SkyReels → Hunyuan → previz/bancos
 - Keyframes/consistência: FLUX.1-schnell (Apache-2.0) → image-to-video
-- Voz: Kokoro-82M (pt-BR e en-US) + humanização leve (~10%:
-  pitch/ritmo por frase, pausas, presença, compressão, sala);
+- Voz: Kokoro-82M (pt-BR e en-US) ORIGINAL por padrão, sem
+  humanização (opção explícita desligada); documentário/narração sem
+  personagem — protagonista só com ficha ou pedido explícito;
   clonagem futura Chatterbox/Qwen3-TTS
 - Legendas: Whisper + 6 presets animados ASS/libass editáveis
   (karaokê, pop zoom, máquina de escrever, cinematográfico, bold viral,
@@ -76,9 +77,12 @@ incompatível é rejeitada, não só penalizada (docs/ORCHESTRA.md).
 - Trilha: banco livre (Openverse/Freesound CC) pontuado por
   clima/tags/licença ou composição procedural original por clima
   (escala/modo/bpm/timbre), livre de direitos, origem registrada.
-- Mixagem: ducking automático sob a narração, fades, loudness alvo.
-- Voz ~10% mais humana: microvariação pitch/ritmo, pausas naturais,
-  EQ de presença, compressão suave, reverberação de sala sutil.
+- Mixagem: ducking suave com lookahead sob a narração original,
+  fades, loudness consistente; whoosh discreto nas transições.
+- Música de fundo melhorada: pads em camadas com detune, filtro
+  animado, progressão com extensões/inversões/variação, melodia
+  esparsa só fora da fala, reverb de sala.
+- Voz original por padrão; humanização só como opção explícita.
 - Código: backend/app/orchestra.py + backend/app/voice_humanize.py ·
   POST /api/orchestra/plan · GET /api/orchestra/capabilities ·
   testes tests/test_orchestra.py · demos data/orchestra-demo-*.mp3.
@@ -119,8 +123,11 @@ Site: teilonnunes00-ship-it.github.io/beyond-studio-ai
 
 ## Linguagem cinematográfica sem GPU (14 dez 2026)
 - Ken Burns em TODAS as imagens (zoom in/out, panorâmicas discretas).
-- Push-through como transição principal; dissolução calma, fade preto
-  entre capítulos, flash branco só na supernova.
+- Agente/diretor de transições anti-monotonia: push-through,
+  dissolução, fade preto, flash só supernova, corte seco, zoom punch,
+  whip pan discreto, desfoque de foco — por clima/conteúdo/ritmo, sem
+  repetir a mesma muitas vezes, respiros calmos, Ken Burns variando
+  direção/intensidade, overlay alternando, motivo por cena.
 - Contador "Light travel time from Earth" por marcos configuráveis;
   destaques nos números fortes sincronizados à narração.
 - Grade única + grão leve + vinheta, sem glow/3D. Música ambiente sem

@@ -29,7 +29,7 @@ com personagens consistentes, narração, música, legendas animadas e edição.
    entre cenas e episódios; nunca trocar a roupa/cor do personagem.
 5. Produtor Visual — gera as cenas (Wan/FLUX na GPU ou bancos sem GPU).
 6. Diretor de Áudio + Agente de Orquestra — narração (Kokoro
-   pt-BR/en, voz ~10% mais humana) e melodia livre no clima do
+   pt-BR/en, voz original sem processamento) e melodia livre no clima do
    conteúdo sob a voz, com ducking (docs/ORCHESTRA.md).
 7. Editor — timeline, troca/recorte de cena, legendas animadas
    editáveis, textos na tela, título de abertura e CTA final.
@@ -71,8 +71,14 @@ animada num vídeo de terror. Clima incompatível é rejeitado.
    melodia original composta proceduralmente (escala/tempo/timbre do
    clima), 100% livre de direitos, origem registrada.
 3. Mixagem com ducking: trilha abaixa sob a narração, volta nas pausas.
-4. Voz ~10% mais humana: microvariação de pitch/ritmo por frase, pausas
-   naturais, EQ de presença, compressão leve, sala sutil.
+4. Voz original do Kokoro por padrão (correção 14 dez 2026);
+   humanização é só opção explícita, desligada. Sem personagem neste
+   caminho: documentário é só narração; protagonista só com ficha
+   cadastrada ou pedido explícito (Fogo no Peito/Espírito do Signo).
+   Música de fundo melhorada: pads em camadas com detune, filtro
+   animado, progressão com extensões/inversões/variação, melodia
+   esparsa só fora da fala, reverb de sala, ducking suave com
+   lookahead, loudness consistente e whoosh discreto.
 API: POST /api/orchestra/plan (backend/app/orchestra.py +
 backend/app/voice_humanize.py). Síntese procedural não é orquestra
 real; ACE-Step/clonagem de voz são roadmap GPU.
@@ -105,9 +111,13 @@ real; ACE-Step/clonagem de voz são roadmap GPU.
 ## Linguagem cinematográfica sem GPU (14 dez 2026)
 - Ken Burns em TODAS as imagens: zoom lento in/out e panorâmicas
   suaves discretas; nenhuma imagem parada.
-- Transição principal push-through (zoom rápido + leve desfoque nas
-  pontas, próxima cena começa ampliada e se acomoda); dissolução em
-  cenas calmas, fade preto entre capítulos, flash branco só na supernova.
+- Agente/diretor de transições anti-monotonia: varia push-through,
+  dissolução, fade preto, flash só na supernova, corte seco, zoom
+  punch, whip pan discreto e desfoque de foco por clima/conteúdo/ritmo;
+  nunca a mesma muitas vezes seguidas, respiros calmos entre momentos
+  fortes, Ken Burns variando direção/intensidade, contador/destaque
+  alternando sem poluir, arco de energia e motivo registrado por cena.
+  Configurável/desligável (BEYOND_TRANSITION_DIRECTOR=0).
 - Contador "Light travel time from Earth" subindo a cada marco
   (Lua 1,3s, Sol 8min20s, centro da galáxia 26.000 anos), configurável.
 - Destaques tipográficos curtos nos números fortes, sincronizados à voz.

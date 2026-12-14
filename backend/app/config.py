@@ -48,11 +48,13 @@ WHISPER_COMMAND = os.getenv("WHISPER_COMMAND", "")
 # Agente de Orquestra: melodia livre no clima do conteúdo + ducking.
 # ORCHESTRA_BANKS=1 tenta faixa de banco livre antes de compor (rede).
 ORCHESTRA_BANKS = os.getenv("BEYOND_ORCHESTRA_BANKS", "") == "1"
-# Voz ~10% mais humana (pós-processamento do Kokoro); 0 desliga.
+# Voz ORIGINAL do Kokoro por padrão (correção do Teilon, 14 dez 2026:
+# "mantenha a voz antes da atualização"). Humanização é só opção
+# explícita via BEYOND_VOICE_HUMANIZE>0; padrão 0 = nenhum processamento.
 try:
-    VOICE_HUMANIZE = float(os.getenv("BEYOND_VOICE_HUMANIZE", "0.10"))
+    VOICE_HUMANIZE = float(os.getenv("BEYOND_VOICE_HUMANIZE", "0"))
 except ValueError:
-    VOICE_HUMANIZE = 0.10
+    VOICE_HUMANIZE = 0.0
 STOCK_BACKGROUND = os.getenv("BEYOND_STOCK_BG", "") == "1"
 FFMPEG = os.getenv("FFMPEG", "ffmpeg")
 FFPROBE = os.getenv("FFPROBE", "ffprobe")

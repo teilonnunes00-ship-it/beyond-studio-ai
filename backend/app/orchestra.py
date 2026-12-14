@@ -15,8 +15,13 @@ animada num vídeo de terror. Como funciona, sem GPU e custo US$0:
    Sem faixa adequada, COMPÕE melodia original procedural (pads, baixo
    e melodia em escala/modo/tempo/timbre do clima) — 100% livre de
    direitos, registrada como composição própria.
-3. MIXAGEM: ducking automático (a trilha abaixa sob a voz e volta nas
-   pausas), fades, loudness alvo; a voz nunca é coberta.
+3. MIXAGEM: ducking automático suave (lookahead, ataque/release
+   musicais; a trilha abaixa sob a voz e volta nas pausas), fades,
+   loudness consistente; a voz original nunca é coberta nem processada.
+   Correção do Teilon (14 dez 2026): melhorar SÓ a música de fundo —
+   pads em camadas com detune e filtro animado, progressões com
+   extensões/inversões/variação, melodia esparsa só fora da fala,
+   reverb de sala e whoosh discreto (cinematic.py).
 4. REGISTRO: origem/licença/autor da trilha sempre no plano.
 
 Limite honesto: a composição procedural é síntese (pads/cordas
@@ -293,28 +298,113 @@ def _note_freq(root, semitones):
     return root * (2 ** (semitones / 12.0))
 
 
-def _tone(freq, dur, sr, brightness, attack=0.4, decay_tau=None):
-    """Tom sintetizado: fundamental + harmônicos (brilho) com envelope."""
+def _tone(freq, dur, sr, brightness, attack=0.4, decay_tau=None,
+          detune_cents=6.0, phase=0.0):
+    """Tom em camadas: 3 osciladores com detune suave (±cents), harmônicos
+    com brilho respirando no tempo (filtro animado) e envelope musical.
+    É o que tira o pad do som de "senoide de teste" sem virar batida."""
     t = np.arange(int(dur * sr)) / sr
-    y = np.sin(2 * np.pi * freq * t)
-    for h in range(2, 6):
-        y = y + (brightness ** (h - 1)) * 0.45 / h * np.sin(2 * np.pi * freq * h * t)
-    env = np.minimum(1.0, t / max(attack, 0.01))
+    y = np.zeros_like(t)
+    # abertura/fechamento lento do filtro: harmônicos altos entram e saem
+    breathe = 0.62 + 0.38 * np.sin(2 * np.pi * 0.07 * t + phase)
+    for cents, gain in ((-detune_cents, 0.55), (0.0, 1.0), (detune_cents, 0.55)):
+        f = freq * (2 ** (cents / 1200.0))
+        layer = np.sin(2 * np.pi * f * t + phase)
+        for h in range(2, 7):
+            layer = layer + ((brightness ** (h - 1)) * 0.42 / h * breathe
+                             * np.sin(2 * np.pi * f * h * t + phase * h))
+        y = y + gain * layer
+    y = y / 2.1
+    # tremolo quase imperceptível: pad vivo, sem pulso rítmico
+    y = y * (0.94 + 0.06 * np.sin(2 * np.pi * 0.11 * t + phase))
+    env = np.minimum(1.0, t / max(attack, 0.01)) ** 1.4
     if decay_tau:
         env = env * np.exp(-t / decay_tau)
     else:  # release suave no fim do acorde
-        rel = np.minimum(1.0, (dur - t) / 0.6)
-        env = env * np.clip(rel, 0, 1)
+        rel = np.minimum(1.0, (dur - t) / 0.9)
+        env = env * np.clip(rel, 0, 1) ** 1.3
     return (y * env).astype(np.float32)
 
 
+def _animated_lowpass(stereo, sr, base_hz=2600.0, depth=0.45, rate_hz=0.05):
+    """Passa-baixa de 1 polo com corte respirando (chunk de 20 ms)."""
+    out = np.array(stereo, dtype=np.float32, copy=True)
+    chunk = max(1, int(sr * 0.02))
+    state = np.zeros(out.shape[1], dtype=np.float64)
+    for start in range(0, len(out), chunk):
+        t = start / sr
+        cutoff = base_hz * (1.0 + depth * math.sin(2 * math.pi * rate_hz * t))
+        alpha = 1.0 - math.exp(-2 * math.pi * cutoff / sr)
+        block = out[start:start + chunk].astype(np.float64)
+        for i in range(len(block)):
+            state += alpha * (block[i] - state)
+            block[i] = state
+        out[start:start + chunk] = block.astype(np.float32)
+    return out
+
+
+def _room_reverb(stereo, sr, wet=0.13, decay_seconds=1.7, seed=19):
+    """Reverb de sala por convolução FFT com IR exponencial estéreo."""
+    if wet <= 0 or len(stereo) == 0:
+        return stereo
+    rng = np.random.default_rng(seed)
+    ir_len = int(decay_seconds * sr)
+    t = np.arange(ir_len) / sr
+    ir = rng.standard_normal((ir_len, 2)).astype(np.float32)
+    ir *= np.exp(-t / (decay_seconds / 3.2)).reshape(-1, 1).astype(np.float32)
+    # IR mais escura no fim (ar absorve agudos): média móvel progressiva
+    kernel = np.ones(48, dtype=np.float32) / 48
+    for c in range(2):
+        ir[:, c] = np.convolve(ir[:, c], kernel, mode="same")
+    ir /= (np.sqrt(np.sum(ir ** 2)) or 1.0)
+    n_fft = 1 << int(np.ceil(np.log2(len(stereo) + ir_len)))
+    wet_sig = np.empty_like(stereo)
+    for c in range(2):
+        conv = np.fft.irfft(np.fft.rfft(stereo[:, c], n_fft)
+                             * np.fft.rfft(ir[:, c], n_fft), n_fft)
+        wet_sig[:, c] = conv[:len(stereo)].astype(np.float32)
+    return (stereo * (1 - wet) + wet_sig * wet * 2.4).astype(np.float32)
+
+
+def speech_windows_from_voice(voice_path, threshold_db=-38.0):
+    """Janelas (início, fim) de fala p/ melodia esparsa não pisar na voz."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            data, sr = read_wav(_decode_to_wav(voice_path, tmp))
+        mono = np.mean(np.abs(_to_stereo(data, sr)), axis=1)
+    except Exception:
+        return []
+    win = int(SR * 0.05)
+    n_win = int(np.ceil(len(mono) / win))
+    padded = np.pad(mono, (0, n_win * win - len(mono)))
+    rms = np.sqrt(np.mean(padded.reshape(n_win, win) ** 2, axis=1))
+    active = rms > (10 ** (threshold_db / 20.0))
+    windows, start = [], None
+    for i, on in enumerate(active):
+        if on and start is None:
+            start = i * 0.05
+        if not on and start is not None:
+            windows.append((max(0.0, start - 0.15), i * 0.05 + 0.25))
+            start = None
+    if start is not None:
+        windows.append((max(0.0, start - 0.15), n_win * 0.05))
+    return windows
+
+
+def _overlaps_speech(start, end, speech_windows):
+    return any(start < w_end and end > w_start
+               for w_start, w_end in (speech_windows or []))
+
+
 def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
-                   arc=None, ambient=False):
+                   arc=None, ambient=False, speech_windows=None):
     """Compõe melodia original livre no clima pedido (stereo, 44,1 kHz).
 
-    Pads de acorde + baixo + melodia em passeio aleatório semeado dentro
-    da escala do clima. Terror: menor, lento, grave, dissonância leve.
-    Épico: maior, arpejos ascendentes, harmônicos brilhantes. Devolve
+    Pads em camadas (detune + filtro animado) + baixo + progressão com
+    extensões/inversões/variação entre ciclos + melodia esparsa que só
+    entra fora da fala (speech_windows) + reverb de sala. Terror: menor,
+    lento, grave, dissonância leve. Épico: maior, harmônicos brilhantes.
+    Ambiente/documentário: sem batida. Devolve
     (caminho, metadados) ou só metadados se out_path for None (amostras
     em ``samples`` p/ testes/mixagem sem arquivo)."""
     mood = LEGACY_MOODS.get(mood, mood)
@@ -341,17 +431,28 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
         return 0.7 + 0.5 * math.sin(math.pi * min(pos * 1.15, 1.0)) * intensity
     # pads + baixo por compasso
     t0, bar_i = 0.0, 0
+    extension = scale[6] if len(scale) > 6 else scale[-1] + 5  # 7ª/9ª
     while t0 < duration:
+        cycle = bar_i // len(p["progression"])
         degree = p["progression"][bar_i % len(p["progression"])]
+        # Variação entre ciclos p/ progressão não repetir óbvia: no 2º
+        # ciclo troca um acorde por vizinho da escala e inverte vozes.
+        if cycle % 2 == 1 and bar_i % len(p["progression"]) == 2:
+            degree = degree + scale[1 % len(scale)]
         chord = [degree, degree + scale[2 % len(scale)],
                  degree + scale[4 % len(scale)]]
+        if bar_i % 2 == 0:  # extensão (7ª/9ª) em compassos alternados
+            chord.append(degree + extension)
+        if cycle % 2 == 1:  # inversão: voz de cima desce uma oitava
+            chord[-1] -= 12
         if p["dissonance"] > 0 and rng.random() < p["dissonance"]:
             chord.append(degree + 1)  # 2ª menor: tensão de terror
         seg_dur = min(bar + 0.6, duration - t0 + 0.6)
         start = int(t0 * SR)
         for j, semi in enumerate(chord):
             freq = _note_freq(p["root"] * 2, semi + p["register"])
-            tone = _tone(freq, seg_dur, SR, p["brightness"], attack=bar * 0.35)
+            tone = _tone(freq, seg_dur, SR, p["brightness"], attack=bar * 0.35,
+                         detune_cents=5.0 + j * 1.5, phase=j * 1.7 + bar_i)
             end = min(n, start + len(tone))
             pan = 0.35 + 0.3 * (j / max(len(chord) - 1, 1))
             g = 0.10 * arc_gain(t0)
@@ -362,44 +463,70 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
         end = min(n, start + len(bass))
         left[start:end] += bass[:end - start] * 0.16 * arc_gain(t0)
         right[start:end] += bass[:end - start] * 0.16 * arc_gain(t0)
+        if not ambient and bar_i % 2 == 1:
+            # nota de passagem do baixo ligando um acorde ao próximo
+            p_start = int((t0 + bar * 0.75) * SR)
+            passing = _tone(_note_freq(p["root"], degree + scale[1 % len(scale)]
+                                       + p["register"]),
+                            bar * 0.3, SR, p["brightness"] * 0.35,
+                            attack=0.08, decay_tau=bar * 0.22)
+            p_end = min(n, p_start + len(passing))
+            if p_end > p_start:
+                left[p_start:p_end] += passing[:p_end - p_start] * 0.07
+                right[p_start:p_end] += passing[:p_end - p_start] * 0.07
         t0 += bar
         bar_i += 1
-    # melodia: passeio na escala, ritmo por densidade do clima
-    # (no modo ambiente não há melodia: só pads longos, sem batida)
+    # Melodia ESPARSA: passeio na escala; no ambiente/documentário são
+    # notas longas e raras, sem batida, e SÓ fora da fala quando as
+    # janelas de voz são conhecidas (nunca compete com a narração).
     step = beat / (2 if p["density"] > 0.75 else 1)
     if ambient:
-        step = duration + 1  # pula o laço da melodia
+        step = max(3.5, bar * 0.75)
     degree_idx = len(scale) // 2
     t = beat  # entra depois do primeiro acorde
+    melody_notes = 0
     while t < duration - step:
-        if rng.random() < p["density"]:
+        note_dur = step * (rng.choice([1.5, 2.0]) if ambient
+                           else rng.choice([1, 1, 2]))
+        if (rng.random() < (0.45 if ambient else p["density"])
+                and not _overlaps_speech(t, t + note_dur, speech_windows)):
             degree_idx = int(np.clip(
                 degree_idx + rng.choice([-2, -1, -1, 0, 1, 1, 2]),
                 0, len(scale) * 2 - 1))
             semi = scale[degree_idx % len(scale)] + 12 * (degree_idx // len(scale))
             freq = _note_freq(p["root"] * 4, semi + p["register"])
-            note_dur = step * rng.choice([1, 1, 2])
-            tone = _tone(freq, note_dur + 0.4, SR, p["brightness"],
-                         attack=0.03, decay_tau=note_dur * 0.9)
+            tone = _tone(freq, note_dur + 0.8, SR, p["brightness"] * 0.8,
+                         attack=0.25 if ambient else 0.03,
+                         decay_tau=note_dur * 0.9, detune_cents=3.0,
+                         phase=float(rng.uniform(0, 6.28)))
             start = int(t * SR)
             end = min(n, start + len(tone))
-            g = 0.13 * arc_gain(t)
+            melody_notes += 1
+            g = (0.07 if ambient else 0.13) * arc_gain(t)
             pan = rng.uniform(0.35, 0.65)
             left[start:end] += tone[:end - start] * g * (1 - pan * 0.3)
             right[start:end] += tone[:end - start] * g * (0.7 + pan * 0.3)
         t += step
     stereo = np.stack([left, right], axis=1)
-    # fades + normalização p/ cama sob voz (~-20 dBFS RMS)
+    # acabamento da cama: filtro animado + sala; só a música, voz intacta
+    stereo = _animated_lowpass(stereo, SR,
+                               base_hz=1800 + 2200 * p["brightness"])
+    stereo = _room_reverb(stereo, SR, wet=0.12 if ambient else 0.09,
+                          seed=seed)
+    # fades + loudness consistente p/ cama sob voz (~-20 dBFS RMS)
     fade = int(min(1.2, duration / 4) * SR)
     if fade > 0:
         ramp = np.linspace(0, 1, fade, dtype=np.float32).reshape(-1, 1)
         stereo[:fade] *= ramp
         stereo[-fade:] *= ramp[::-1]
+    stereo = np.tanh(stereo * 1.15) / np.tanh(1.15)  # limitador suave
     rms = float(np.sqrt(np.mean(stereo ** 2))) or 1.0
     stereo *= (10 ** (-20 / 20.0)) / rms
     peak = float(np.max(np.abs(stereo))) or 1.0
     if peak > 0.95:
         stereo *= 0.95 / peak
+    loudness_db = round(20 * math.log10(
+        float(np.sqrt(np.mean(stereo ** 2))) or 1e-9), 1)
     meta = {"source": "composicao_propria", "mood": mood,
             "label": spec["label"], "duration_seconds": round(duration, 2),
             "bpm": p["bpm"], "scale_semitones": scale,
@@ -407,6 +534,14 @@ def compose_melody(mood, duration, out_path=None, seed=42, intensity=0.7,
             "creator": "Agente de Orquestra (síntese procedural)",
             "title": f"{'Ambiente' if ambient else 'Melodia'} original — {spec['label']}",
             "ambient_no_beat": bool(ambient),
+            "quality": {"layered_pads_detune": True,
+                        "animated_lowpass": True,
+                        "chord_extensions_inversions": True,
+                        "progression_variation": True,
+                        "sparse_melody_notes": melody_notes,
+                        "melody_only_outside_speech": bool(speech_windows),
+                        "room_reverb": True,
+                        "loudness_rms_dbfs": loudness_db},
             "page": "", "seed": seed, "intensity": intensity}
     if out_path:
         write_wav(out_path, stereo, SR)
@@ -448,22 +583,29 @@ def _to_stereo(data, sr):
 def ducking_gain(voice_stereo, base_db=-16.0, duck_db=-9.0, sr=SR):
     """Ganho da trilha por amostra: base sob silêncio, abaixa sob a voz.
 
-    Envelope RMS em janelas de 50 ms, suavizado (ataque rápido p/ não
-    cobrir a primeira sílaba, release lento p/ não bombear)."""
+    Envelope RMS de 25 ms com lookahead de 120 ms (abaixa ANTES da
+    sílaba) e ataque/release musicais em domínio dB — sem degrau,
+    sem bombear, sem cobrir a voz original."""
     mono = np.mean(np.abs(voice_stereo), axis=1)
-    win = max(1, int(sr * 0.05))
+    win = max(1, int(sr * 0.025))
     n_win = int(np.ceil(len(mono) / win))
     padded = np.pad(mono, (0, n_win * win - len(mono)))
     rms = np.sqrt(np.mean(padded.reshape(n_win, win) ** 2, axis=1))
     active = np.clip((rms - 0.015) / 0.06, 0, 1)  # 0 silêncio -> 1 fala
-    # suavização assimétrica
+    lookahead = int(0.12 / 0.025)  # ~120 ms
+    if lookahead:
+        active = np.maximum(active, np.roll(active, -lookahead))
+        active[-lookahead:] = active[-lookahead - 1] if len(active) > lookahead else active
+    # ataque ~90 ms, release ~650 ms (constantes por janela de 25 ms)
     smooth = np.zeros_like(active)
     cur = 0.0
     for i, a in enumerate(active):
-        cur += (a - cur) * (0.65 if a > cur else 0.12)
+        cur += (a - cur) * (0.28 if a > cur else 0.045)
         smooth[i] = cur
     gain_win = 10 ** ((base_db + duck_db * smooth) / 20.0)
-    return np.repeat(gain_win, win)[:len(mono)].astype(np.float32)
+    # interpola entre janelas: ganho contínuo, nenhum degrau audível
+    centers = (np.arange(len(gain_win)) + 0.5) * win
+    return np.interp(np.arange(len(mono)), centers, gain_win).astype(np.float32)
 
 
 def mix_with_ducking(voice_path, music, out_path, duration=None,
@@ -551,8 +693,10 @@ def render_scene_audio(scene, duration, out_path, voice_path=None,
             except Exception:
                 samples = None
     if samples is None:
+        speech = (speech_windows_from_voice(voice_path)
+                  if voice_path and Path(voice_path).exists() else None)
         _, meta = compose_melody(mood, duration, seed=seed, intensity=intensity,
-                                 ambient=ambient)
+                                 ambient=ambient, speech_windows=speech)
         samples, track_meta = meta.pop("samples"), meta
     if voice_path and Path(voice_path).exists():
         mix_with_ducking(voice_path, samples, out_path, duration=duration)
@@ -567,7 +711,7 @@ def render_scene_audio(scene, duration, out_path, voice_path=None,
 
 # ---------------------------------------------------------------- plano
 def plan_orchestra(script, scenes=None, duration_seconds=60,
-                   search_banks=True, humanize_amount=0.10, search_fn=None):
+                   search_banks=True, humanize_amount=0.0, search_fn=None):
     """Plano do agente: clima/arco, trilha escolhida ou composição,
     parâmetros de mixagem e de humanização da voz. Não renderiza."""
     analysis = classify_mood(script, scenes)
@@ -611,8 +755,9 @@ def plan_orchestra(script, scenes=None, duration_seconds=60,
                         ("title", "creator", "license", "source", "page",
                          "score", "why")} for c in candidates[:8]],
         "mix": {"ducking": True, "music_base_db": -16, "duck_db": -9,
-                "fade_seconds": 0.8,
-                "note": "trilha abaixa sob a voz e volta nas pausas"},
+                "fade_seconds": 0.8, "lookahead_ms": 120,
+                "attack_ms": 90, "release_ms": 650,
+                "note": "trilha abaixa sob a voz original e volta nas pausas"},
         "voice_humanize": voice_humanize.params(humanize_amount),
         "attribution": (f"{track['title']} — {track['creator']} "
                         f"({track['license']})"),

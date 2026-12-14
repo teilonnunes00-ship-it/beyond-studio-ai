@@ -53,6 +53,28 @@ LOCATIONS = ["uma rua antiga ao amanhecer", "um corredor estreito com luz azul",
 def seed_for(text: str) -> int:
     return int(hashlib.sha256(text.encode()).hexdigest()[:8], 16) % 2_000_000_000
 
+# Correção do Teilon (14 dez 2026): neste caminho é SÓ NARRAÇÃO, sem
+# personagem. Personagem/protagonista só entra quando o projeto já tem
+# ficha cadastrada ou o roteiro/ideia pede explicitamente (ex.: Fogo no
+# Peito, Espírito do Signo). Documentário/educativo nunca ganha
+# protagonista genérico.
+_EXPLICIT_CHARACTER = re.compile(
+    r"\b(personagem|personagens|protagonista|heroi|heroina|elenco|"
+    r"ficha de personagem|fogo no peito|espirito do signo|caio|brasa|"
+    r"xispa|chispa|flecha)\b", re.IGNORECASE)
+
+def explicit_character_request(idea="", script="", characters=None):
+    """True só com ficha cadastrada ou pedido explícito no texto."""
+    if characters:
+        return True
+    return bool(_EXPLICIT_CHARACTER.search(f"{idea or ''}\n{script or ''}"))
+
+def narration_only(style="", idea="", script="", characters=None):
+    """Documentário/narração: sem protagonista nem ficha de personagem."""
+    if explicit_character_request(idea, script, characters):
+        return False
+    return True
+
 # 1. Roteirista -------------------------------------------------------------
 def roteirista(idea, script, duration_seconds, characters, style):
     """Retorna (cenas_brutas, origem). Cada cena ~6s de tela."""
@@ -64,7 +86,7 @@ def roteirista(idea, script, duration_seconds, characters, style):
                 return scenes, f"llm:{config.LLM_MODEL}"
         except Exception:
             pass  # cai para o motor local; a origem registrada mostra isso
-    hero = characters[0]["name"] if characters else "o protagonista"
+    hero = characters[0]["name"] if characters else None  # sem personagem: só narração
     # ideia em várias linhas = roteiro por cenas (uma linha por beat)
     idea_lines = [ln.strip() for ln in (idea or "").splitlines() if ln.strip()]
     if not script and len(idea_lines) >= 3:
@@ -130,11 +152,17 @@ def roteirista(idea, script, duration_seconds, characters, style):
                     visual = ("the Sun and Earth in space, bright sunlight "
                               "crossing the void toward blue Earth, cinematic")
                 location, action = "outer space", visual
-            else:
+            elif hero:
                 location = next((loc for loc in LOCATIONS
                                  if loc.split()[0].lower() in low),
                                 LOCATIONS[i % len(LOCATIONS)])
                 action = chunk
+            else:
+                # Narração/documentário: visual nasce do conteúdo falado,
+                # sem protagonista nem locação urbana inventada.
+                location = "documentary scene"
+                action = (chunk + ", bright vivid documentary footage, "
+                          "no people, no character, saturated colors")
             scenes.append({
                 "title": f"Cena {i+1}",
                 "location": location,
@@ -147,12 +175,22 @@ def roteirista(idea, script, duration_seconds, characters, style):
     for i in range(target):
         act, purpose = ACTS[min(len(ACTS) - 1, i * len(ACTS) // target)]
         beat, _cam = BEATS[i % len(BEATS)]
+        if hero:
+            location = LOCATIONS[i % len(LOCATIONS)]
+            action = f"{hero} {beat}"
+            narration = (f"{idea.strip().rstrip('.')}. "
+                         f"Neste momento, {hero} {beat} — e nada volta a ser como antes.")
+        else:
+            # Só narração: nenhum personagem é criado ou mencionado.
+            location = "documentary scene"
+            action = (f"{idea.strip().rstrip('.')}, bright vivid documentary "
+                      "footage, no people, no character, saturated colors")
+            narration = f"{idea.strip().rstrip('.')}."
         scenes.append({
             "title": f"{act.split('—')[1].strip()} {i+1}",
-            "location": LOCATIONS[i % len(LOCATIONS)],
-            "action": f"{hero} {beat}",
-            "narration": (f"{idea.strip().rstrip('.')}. "
-                          f"Neste momento, {hero} {beat} — e nada volta a ser como antes."),
+            "location": location,
+            "action": action,
+            "narration": narration,
             "dialogue": "",
             "_purpose": purpose,
         })
@@ -177,7 +215,7 @@ def _llm_scenes(idea, script, target, characters, style):
     prompt = (
         f"Você é roteirista. Crie exatamente {target} cenas curtas em português brasileiro "
         f"para um vídeo de estilo {style}. Ideia: {idea}. Roteiro base: {script or 'nenhum'}. "
-        f"Personagens: {chars or 'crie um protagonista'}. "
+        f"Personagens: {chars or 'nenhum — só narração, sem personagem nem protagonista'}. "
         'Responda SOMENTE JSON: {"scenes":[{"title":"","location":"","action":"",'
         '"narration":"","dialogue":""}]} /no_think')
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {}
@@ -230,7 +268,8 @@ def continuidade(scenes, characters):
     for s in scenes:
         s["character_names"] = names
         s["continuity"] = (
-            f"Manter identidade, figurino e paleta. "
+            ("Manter identidade, figurino e paleta. " if names else
+             "Narração sem personagem: manter paleta e coerência visual do tema. ")
             + (f"Veio de: {prev_location}. " if prev_location else "Cena de abertura. ")
             + "Terminar em estado que conecta com a próxima cena.")
         prev_location = s["location"]
@@ -241,13 +280,16 @@ def produtor_visual(scenes, characters, art):
     bibles = " | ".join(character_bible(c) for c in characters)
     base_seed = characters[0]["seed"] if characters and characters[0].get("seed") else 42
     for s in scenes:
-        cast = "" if s['location'] in ("outer space", "deep ocean") else f"{bibles}. "
+        cast = (f"{bibles}. " if bibles and
+                s['location'] not in ("outer space", "deep ocean") else "")
+        identity = ("consistent character identity, same costume and "
+                    "hairstyle as reference sheet" if cast else
+                    "narration only, no character, no protagonist, no people")
         s["prompt"] = (
             f"{art['style_prompt']}. {cast}Location: {s['location']}. "
             f"Action: {s['action']}. Camera: {s['camera']}. "
             f"Palette: {art['palette']}. {art['grade']}. "
-            f"Aspect ratio {art['aspect']}, consistent character identity, "
-            f"same costume and hairstyle as reference sheet.")
+            f"Aspect ratio {art['aspect']}, {identity}.")
         s["negative_prompt"] = NEGATIVE
         s["seed"] = base_seed + s["idx"]  # seed-base fixo do elenco + variação por cena
     return scenes
@@ -279,12 +321,13 @@ def diretor_de_audio(scenes, characters):
                           "intensity": analysis["intensity"],
                           "matched": analysis["matched"]},
             "tts": "Kokoro-82M (Apache-2.0, pt-BR) via TTS_COMMAND + "
-                   "humanização leve da voz; sem TTS, só trilha + legendas"}
+                   "voz original, sem humanização por padrão; sem TTS, só trilha + legendas"}
 
 # 7. Editor e 8. QC vivem em pipeline.py (montagem FFmpeg + ffprobe) --------
 def build_bible(idea, style, aspect, duration_seconds, characters, origin):
     art = diretor_de_arte(style, aspect)
     return {"idea": idea, "style": style, "aspect": aspect,
+            "mode": "personagens" if characters else "narracao_sem_personagem",
             "duration_seconds": duration_seconds, "script_origin": origin,
             "art_direction": art,
             "characters": [{**{k: c.get(k) for k in

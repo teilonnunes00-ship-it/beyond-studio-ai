@@ -199,3 +199,86 @@ class TestRender(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTransitionDirector(unittest.TestCase):
+    """Adendo 14 dez 2026: variar transições/efeitos, anti-monotonia."""
+
+    def _max_run(self, kinds):
+        best = run = 1
+        for a, b in zip(kinds, kinds[1:]):
+            run = run + 1 if a == b else 1
+            best = max(best, run)
+        return best
+
+    def test_nao_repete_mesma_transicao_muitas_vezes(self):
+        for text in ("A viagem continua pelo universo distante",
+                     "O tema continua sendo explicado com detalhes",
+                     "Um sinal desconhecido e estranho no escuro"):
+            scenes = [scene(f"Cena {i}", text) for i in range(14)]
+            kinds = [d["kind"] for d in cinematic.transition_plan(scenes)]
+            self.assertLessEqual(self._max_run(kinds), 2, kinds)
+            self.assertGreaterEqual(len(set(kinds)), 3, kinds)
+
+    def test_decisoes_com_motivo_energia_e_movimento_variado(self):
+        scenes = [scene(f"Cena {i}", "A jornada pelo cosmos continua")
+                  for i in range(10)]
+        decisions = cinematic.apply_transition_director(scenes)
+        self.assertTrue(all(d["reason"] for d in decisions))
+        self.assertTrue(all(0 < d["energy"] <= 1 for d in decisions))
+        moves = [d["movement"] for d in decisions]
+        self.assertTrue(all(a != b for a, b in zip(moves, moves[1:])))
+        self.assertGreater(len({d["movement_intensity"]
+                                for d in decisions}), 2)
+        self.assertEqual(scenes[3]["transition_in"], decisions[3]["kind"])
+        self.assertIn("transition_reason", scenes[3])
+
+    def test_respiro_apos_momentos_fortes_e_obrigatorias(self):
+        scenes = [scene("A", "impacto explosão de repente"),
+                  scene("B", "outro impacto e colisão"),
+                  scene("C", "mais explosão e choque"),
+                  scene("D", "a viagem continua")]
+        kinds = [d["kind"] for d in cinematic.transition_plan(scenes)]
+        self.assertIn(kinds[-1], cinematic.BREATH_KINDS)
+        # supernova/capítulo/explícita nunca são trocados pelo diretor
+        scenes2 = [scene("A"), scene("A supernova explode"),
+                   scene("B", transition_in="cut"),
+                   scene("C", sequence_name="Capítulo 2")]
+        scenes2[0]["sequence_name"] = "Capítulo 1"
+        scenes2[2]["sequence_name"] = "Capítulo 1"
+        kinds2 = [d["kind"] for d in cinematic.transition_plan(scenes2)]
+        self.assertEqual(kinds2, ["flash_white", "cut", "fade_black"])
+
+    def test_desligar_diretor_e_transicoes(self):
+        scenes = [scene(f"Cena {i}", "viagem pelo universo")
+                  for i in range(6)]
+        off = cinematic.transition_plan(
+            scenes, {"transition_director": False,
+                      "transition": "push_through"})
+        self.assertTrue(all(d["kind"] == "push_through" for d in off))
+        none = cinematic.transition_plan(scenes, {"transitions": False})
+        self.assertTrue(all(d["kind"] == "none" for d in none))
+
+    def test_novos_efeitos_renderizam(self):
+        for kind in ("cut", "zoom_punch", "whip_pan", "focus_blur"):
+            graph = cinematic.video_filtergraph(640, 360, 3,
+                                                kind_in=kind, kind_out=kind)
+            self.assertIn("[v]", graph)
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "img.jpg"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                            "-i", "testsrc2=size=1280x720:duration=1",
+                            "-frames:v", "1", str(img)], check=True)
+            out = Path(tmp) / "clip.mp4"
+            cinematic.render_image_clip(
+                img, out, 2.0, aspect="16:9", movement="pan_right",
+                kind_in="whip_pan", kind_out="focus_blur",
+                movement_intensity=1.2)
+            self.assertTrue(out.exists() and out.stat().st_size > 1000)
+
+    def test_overlay_alterna_sem_poluir(self):
+        scenes = [scene(f"Cena {i}", f"São {1000 + i} anos-luz daqui",
+                        dur=3) for i in range(6)]
+        events, _ = cinematic.overlay_events(scenes, {"counter": False})
+        highlights = [e for e in events if e[2] == "DestaqueNumero"]
+        self.assertLessEqual(len(highlights), 3)  # nunca em cenas seguidas
