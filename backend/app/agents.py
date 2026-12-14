@@ -76,7 +76,39 @@ def roteirista(idea, script, duration_seconds, characters, style):
             low = chunk.lower()
             # Documentário espacial: visual a partir do conteúdo da fala,
             # sem personagem genérico nem locação urbana.
-            if any(k in low for k in ("sun", "earth", "orbit", "sky goes dark",
+            ocean_keys = ("ocean", "deep sea", "bloop", "underwater",
+                          "submarine", "whale", "jellyfish", "anglerfish",
+                          "bioluminescent", "pressure can crush", "moon better",
+                          "hiding in the darkness", "glow in the dark")
+            if any(k in low for k in ocean_keys):
+                # Documentário oceânico: visual do conteúdo, sem
+                # protagonista genérico, sempre brilhante/colorido.
+                if "moon" in low:
+                    visual = ("vibrant blue Earth rising over the bright Moon "
+                              "surface seen from space, golden sunlight, "
+                              "saturated colors, luminous documentary shot")
+                elif "bloop" in low or "microphone" in low or "animal" in low:
+                    visual = ("majestic humpback whale swimming in bright "
+                              "turquoise ocean, golden sun rays through "
+                              "clear blue water, vibrant saturated colors")
+                elif "glow" in low or "living light" in low or "creatures" in low:
+                    visual = ("glowing purple and pink bioluminescent "
+                              "jellyfish in vivid deep blue ocean, bright "
+                              "colorful light, saturated, luminous")
+                elif "pressure" in low or "submarine" in low:
+                    visual = ("bright yellow deep-sea submarine with powerful "
+                              "white lights exploring colorful ocean floor, "
+                              "vibrant blue water, saturated colors")
+                elif "hiding" in low or "darkness below" in low:
+                    visual = ("colorful anglerfish with glowing golden lure "
+                              "in vivid blue deep ocean, bright bioluminescent "
+                              "details, saturated luminous colors")
+                else:
+                    visual = ("vast vibrant blue deep ocean trench with "
+                              "golden sunlight rays, colorful marine life, "
+                              "bright saturated documentary footage")
+                location, action = "deep ocean", visual
+            elif any(k in low for k in ("sun", "earth", "orbit", "sky goes dark",
                                       "oceans freeze", "sunrise", "volcanic",
                                       "gravity", "void", "freezing")):
                 if "volcanic" in low or "underwater" in low:
@@ -175,8 +207,13 @@ def diretor(scenes, duration_seconds):
 def diretor_de_arte(style, aspect):
     return {"style": style, "style_prompt": STYLE_PROMPTS.get(style, STYLE_PROMPTS["cinematografico"]),
             "aspect": aspect,
-            "palette": "deep blue night tones with warm amber accents",
-            "grade": "consistent teal-and-amber cinematic grade across all scenes"}
+            "palette": ("bright vivid saturated colors, luminous, "
+                        "high contrast, well-lit"
+                        if style in ("documentario", "educativo")
+                        else "deep blue night tones with warm amber accents"),
+            "grade": ("bright saturated color grade, never dark or black"
+                      if style in ("documentario", "educativo")
+                      else "consistent teal-and-amber cinematic grade across all scenes")}
 
 # 4. Continuidade ------------------------------------------------------------
 def character_bible(c):
@@ -204,7 +241,7 @@ def produtor_visual(scenes, characters, art):
     bibles = " | ".join(character_bible(c) for c in characters)
     base_seed = characters[0]["seed"] if characters and characters[0].get("seed") else 42
     for s in scenes:
-        cast = "" if s['location'] == "outer space" else f"{bibles}. "
+        cast = "" if s['location'] in ("outer space", "deep ocean") else f"{bibles}. "
         s["prompt"] = (
             f"{art['style_prompt']}. {cast}Location: {s['location']}. "
             f"Action: {s['action']}. Camera: {s['camera']}. "
