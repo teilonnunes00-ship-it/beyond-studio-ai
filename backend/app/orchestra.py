@@ -27,8 +27,15 @@ animada num vídeo de terror. Como funciona, sem GPU e custo US$0:
 Limite honesto: a composição procedural é síntese (pads/cordas
 sintéticas), não uma orquestra real nem ACE-Step/MusicGen — é a cama
 musical livre que roda hoje, sem GPU. Ver docs/ORCHESTRA.md.
+
+ACE-Step (música por IA no Pod GPU) é OPT-IN via
+BEYOND_MUSIC_ENGINE=ace-step (padrão: orchestra, comportamento
+inalterado). Com opt-in, a cama tenta o adapter ace_step.py primeiro
+e qualquer falha/indisponibilidade cai p/ esta orquestra procedural.
+Nada aqui liga GPU nem baixa modelo.
 """
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -666,10 +673,44 @@ def mix_with_ducking(voice_path, music, out_path, duration=None,
     return out_path
 
 
+def music_engine():
+    """Motor de música escolhido: 'ace-step' só com opt-in explícito
+    (BEYOND_MUSIC_ENGINE=ace-step); qualquer outro valor = orquestra
+    procedural, que é o padrão e não muda sem o env."""
+    value = (os.environ.get("BEYOND_MUSIC_ENGINE") or "").strip().lower()
+    return "ace-step" if value in ("ace-step", "ace_step", "acestep") \
+        else "orchestra"
+
+
+def _ace_step_bed(mood, duration, intensity, ambient):
+    """Cama via ACE-Step (opt-in): (samples, meta) ou (None, meta).
+
+    Seed fixa p/ a cama ser a mesma entre cenas do mesmo clima e o
+    cache do adapter reaproveitar — gerar no Pod cena a cena seria
+    lento e caro. Falha qualquer: None e a procedural assume."""
+    from . import ace_step
+    with tempfile.TemporaryDirectory() as tmp:
+        path, meta = ace_step.generate_track(
+            mood, duration, Path(tmp) / "ace_bed.wav",
+            intensity=intensity, ambient=ambient, seed=42)
+        if path is None:
+            return None, meta
+        try:
+            data, sr = read_wav(_decode_to_wav(path, tmp))
+            return _to_stereo(data, sr), meta
+        except Exception as exc:
+            return None, {**meta, "error": f"leitura da cama falhou: {exc}"}
+
+
 def render_scene_audio(scene, duration, out_path, voice_path=None,
                        seed=42, search_banks=False, ambient=False):
     """Áudio de uma cena: clima da cena -> melodia composta (ou banco,
-    se search_banks) -> mix com a voz e ducking. Sem voz, só a trilha."""
+    se search_banks) -> mix com a voz e ducking. Sem voz, só a trilha.
+
+    Com BEYOND_MUSIC_ENGINE=ace-step, tenta a cama ACE-Step do Pod
+    primeiro; indisponível/falha = fallback p/ o caminho de sempre
+    (banco/procedural), registrado em track_meta['ace_step_fallback'].
+    """
     text = " ".join(str(scene.get(k) or "") for k in
                     ("title", "narration", "dialogue", "location"))
     mood = scene.get("music_mood") or classify_mood(text)["mood"]
@@ -678,7 +719,14 @@ def render_scene_audio(scene, duration, out_path, voice_path=None,
         mood = classify_mood(text)["mood"]
     intensity = float(scene.get("music_intensity") or 0.7)
     track_meta, samples = None, None
-    if search_banks:
+    ace_fallback = None
+    if music_engine() == "ace-step":
+        samples, ace_meta = _ace_step_bed(mood, duration, intensity, ambient)
+        if samples is not None:
+            track_meta = ace_meta
+        else:
+            ace_fallback = ace_meta.get("error") or "ACE-Step indisponível"
+    if samples is None and search_banks:
         best, _ = choose_bank_track(mood)
         if best:
             try:
@@ -698,6 +746,8 @@ def render_scene_audio(scene, duration, out_path, voice_path=None,
         _, meta = compose_melody(mood, duration, seed=seed, intensity=intensity,
                                  ambient=ambient, speech_windows=speech)
         samples, track_meta = meta.pop("samples"), meta
+    if ace_fallback and track_meta is not None:
+        track_meta["ace_step_fallback"] = ace_fallback
     if voice_path and Path(voice_path).exists():
         mix_with_ducking(voice_path, samples, out_path, duration=duration)
     else:
@@ -740,9 +790,33 @@ def plan_orchestra(script, scenes=None, duration_seconds=60,
                                  "brightness": p["brightness"],
                                  "density": p["density"],
                                  "dissonance": p["dissonance"]}}
-    from . import voice_humanize
+    # ACE-Step opt-in: plano espelha o render — configurado, a cama
+    # vem do Pod; selecionado mas não configurado, o plano continua
+    # procedural/banco e diz o motivo do fallback.
+    from . import ace_step, voice_humanize
+    engine = music_engine()
+    ace_caps = ace_step.capabilities()
+    if engine == "ace-step" and ace_caps["configured"]:
+        prompt = ace_step.build_prompt(mood, duration_seconds,
+                                       intensity=analysis["intensity"],
+                                       ambient=True)
+        track = {"decision": "ace_step",
+                 "title": f"Cama ACE-Step — {MOODS[mood]['label']}",
+                 "creator": "ACE-Step no Pod GPU (adapter Beyond)",
+                 "license": "a verificar no setup do Pod (não confirmada)",
+                 "source": "ace_step", "page": "",
+                 "why": "BEYOND_MUSIC_ENGINE=ace-step (opt-in); falha "
+                        "cai p/ a orquestra procedural",
+                 "prompt": prompt["prompt"],
+                 "ambient_no_beat": prompt["ambient_no_beat"]}
+    elif engine == "ace-step":
+        track = {**track, "ace_step_fallback":
+                 "ACE-Step selecionado mas não configurado "
+                 "(BEYOND_ACE_STEP_URL/CMD ausentes)"}
     return {
         "agent": "AGENTE DE ORQUESTRA",
+        "music_engine": engine,
+        "ace_step": ace_caps,
         "rule": "a música encaixa no conteúdo; clima incompatível é rejeitado",
         "mood": mood, "label": analysis["label"],
         "intensity": analysis["intensity"], "matched": analysis["matched"],

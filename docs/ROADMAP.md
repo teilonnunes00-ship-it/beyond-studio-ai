@@ -62,3 +62,10 @@ final já na criação, re-render sem regenerar cenas (base sem legenda
 guardada). Exemplos: `data/legenda-karaoke.mp4`, `data/legenda-bold_viral.mp4`,
 `data/legenda-neon_caixa.mp4`. Próximo: word timestamps do Whisper como
 padrão quando houver voz, arrastar textos na tela, presets por canal.
+
+## Atualização geral ✅ (14 dez 2026, sem GPU)
+Auditoria de imagem pré-render, storyboard aprovável via API, roteirista
+estruturado PT/EN + LLM maior no Pod (env), editor com cache por cena e
+final 1080p, adapter ACE-Step opt-in p/ GPU, prompts verticais prontos
+(Drive segue 90x 16:9), Cloudflare lock preparado aguardando o Teilon,
+loop de resultado só leitura. Detalhes em SYSTEM_PROMPT.md.

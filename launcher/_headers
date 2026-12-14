@@ -1,7 +1,20 @@
+# Headers de segurança do launcher (Cloudflare Pages / Netlify).
+# ATENÇÃO: o GitHub Pages IGNORA este arquivo — ele só passa a valer
+# quando o site estiver no Cloudflare Pages (ver docs/CLOUDFLARE_LOCK.md).
+# CSP calibrada pelo que o launcher realmente usa: arquivos próprios +
+# chamadas do navegador para api.runpod.io. Nada de script/estilo inline
+# nem fonte externa hoje; se um dia entrar, a CSP precisa ser revista
+# ANTES, senão a página quebra em silêncio no console.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.runpod.io; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
   Cache-Control: public, max-age=300
 /beyond-studio-ai.zip
   Cache-Control: public, max-age=300
   Content-Type: application/zip
+  X-Content-Type-Options: nosniff

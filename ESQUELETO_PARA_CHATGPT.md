@@ -138,3 +138,20 @@ Site: teilonnunes00-ship-it.github.io/beyond-studio-ai
   destaques nos números fortes sincronizados à narração.
 - Grade única + grão leve + vinheta, sem glow/3D. Música ambiente sem
   batida, duck especial no pale blue dot, whoosh nas transições.
+
+## Atualização geral (14 dez 2026) — só vídeo narrado
+- Auditoria de imagem pré-render (visual_audit.py): Sol x Lua bloqueia e
+  troca pela alternativa; aviso sem evidência; limites declarados.
+- Storyboard aprovável (storyboard.py + API /api/storyboard): aprovar,
+  trocar, rejeitar cena antes do render; UI visual é roadmap.
+- Roteirista com estrutura de documentário/retenção PT/EN, roteiro pronto
+  preservado, LLM maior no Pod via BEYOND_LLM_URL/BEYOND_LLM_MODEL com
+  fallback local honesto.
+- Editor com cache por cena: troca re-renderiza só a cena, concat copy,
+  final 1920x1080 no 16:9; queima de legenda ainda é etapa total.
+- ACE-Step adapter opt-in p/ GPU (BEYOND_MUSIC_ENGINE=ace-step), fallback
+  orquestra procedural; não testado contra modelo real.
+- Drive: 90x 16:9, 0 verticais; prompts 9:16 prontos p/ o Teilon gerar.
+- Cloudflare Pages+Access preparado (docs/CLOUDFLARE_LOCK.md), aguardando
+  ele; loop de resultado só leitura (docs/RESULT_LOOP.md).
+- Sem servidor próprio (decisão dele), sem personagem.

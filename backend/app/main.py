@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, cinematic, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -148,11 +148,90 @@ def visual_capabilities(user=Depends(guarded_user)):
             "available": ["planejamento visual por cena",
                           "busca e pontuação de candidatos nos bancos",
                           "registro de origem/licença/autor",
-                          "prompt FLUX p/ cena sem material adequado"],
-            "roadmap": ["storyboard visual na interface",
+                          "prompt FLUX p/ cena sem material adequado",
+                          "auditoria automática de imagem antes do render "
+                          "(conflito tipo Sol/Lua bloqueia e tenta a "
+                          "alternativa seguinte)",
+                          "storyboard aprovável via API (aprovar/trocar/"
+                          "rejeitar cena antes de renderizar)"],
+            "roadmap": ["storyboard visual na interface (API pronta)",
                         "edição por texto / image-to-image",
                         "inpainting/outpainting",
                         "geração FLUX em lote do plano aprovado"]}
+
+# ---- AUDITORIA DE IMAGEM + STORYBOARD APROVÁVEL (antes do render) ----
+@app.get("/api/visual/audit/capabilities")
+def visual_audit_capabilities(user=Depends(guarded_user)):
+    """Auditoria automática: confere imagem x narração antes de
+    renderizar (conflito forte bloqueia; sem evidência avisa)."""
+    return visual_audit.capabilities()
+
+class StoryboardIn(BaseModel):
+    script: str = Field(min_length=1)
+    title: str = ""; aspect: str = "16:9"; style: str = ""
+    target_seconds: float = Field(default=0, ge=0, le=1800)
+    search_banks: bool = True
+
+class StoryboardActionIn(BaseModel):
+    scene_id: str = ""
+    action: str = Field(pattern="^(approve|approve_all|reject|swap)$")
+    reason: str = ""; treatment: str = "gerar_ia"
+    alternative_index: int = 0
+
+@app.get("/api/storyboard/capabilities")
+def storyboard_capabilities(user=Depends(guarded_user)):
+    return storyboard.capabilities()
+
+@app.post("/api/storyboard")
+def storyboard_create(data: StoryboardIn, user=Depends(auth.current_user)):
+    """Plano visual + auditoria viram storyboard aprovável: cenas com
+    miniatura, narração, origem/licença, transição e auditoria,
+    aguardando aprovação. Não renderiza nem liga GPU."""
+    if data.aspect not in visual_ai.ASPECT_SIZES:
+        raise HTTPException(422, f"Aspecto inválido. Opções: {list(visual_ai.ASPECT_SIZES)}")
+    plan = visual_ai.plan_visuals(
+        data.script, title=data.title, aspect=data.aspect, style=data.style,
+        target_seconds=data.target_seconds, search_banks=data.search_banks)
+    board = storyboard.build_storyboard(plan, title=data.title)
+    storyboard.save(board)
+    return {"storyboard": board, "summary": storyboard.summary(board),
+            "render": storyboard.render_report(board)}
+
+@app.get("/api/storyboard/{board_id}")
+def storyboard_get(board_id: str, user=Depends(auth.current_user)):
+    try:
+        board = storyboard.load(storyboard_id=board_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Storyboard não encontrado")
+    return {"storyboard": board, "summary": storyboard.summary(board),
+            "render": storyboard.render_report(board)}
+
+@app.post("/api/storyboard/{board_id}/action")
+def storyboard_action(board_id: str, data: StoryboardActionIn,
+                      user=Depends(auth.current_user)):
+    """Aprovar / aprovar todas / rejeitar / trocar cena do storyboard.
+    Só com tudo aprovado (ou rejeitado tratado) o render é liberado."""
+    try:
+        board = storyboard.load(storyboard_id=board_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Storyboard não encontrado")
+    try:
+        if data.action == "approve":
+            board = storyboard.approve(board, data.scene_id)
+        elif data.action == "approve_all":
+            board = storyboard.approve_all(board)
+        elif data.action == "reject":
+            board = storyboard.reject(board, data.scene_id,
+                                      reason=data.reason,
+                                      treatment=data.treatment)
+        else:
+            board = storyboard.swap(board, data.scene_id,
+                                    alternative_index=data.alternative_index)
+    except (KeyError, ValueError, IndexError) as e:
+        raise HTTPException(422, str(e))
+    storyboard.save(board)
+    return {"storyboard": board, "summary": storyboard.summary(board),
+            "render": storyboard.render_report(board)}
 
 # ---- BANCO DRIVE DO TEILON (pasta "Banco de imagens", fonte oficial) ----
 @app.get("/api/drive-bank/status")
@@ -219,7 +298,11 @@ def orchestra_capabilities(user=Depends(guarded_user)):
                           "voz original do Kokoro por padrão; humanização "
                           "é opção explícita, desligada (amount=0)"],
             "voice_humanize": voice_humanize.params(config.VOICE_HUMANIZE),
-            "roadmap": ["ACE-Step / música gerada por modelo na GPU",
+            "music_engine": orchestra.music_engine(),
+            "ace_step": ace_step.capabilities(),
+            "roadmap": ["ACE-Step rodando no Pod GPU (adapter pronto, "
+                        "opt-in BEYOND_MUSIC_ENGINE=ace-step; fallback "
+                        "automático p/ orquestra procedural)",
                         "clonagem de voz (Chatterbox/Qwen3-TTS)",
                         "sincronia de clímax musical com cortes da timeline"]}
 
@@ -381,6 +464,17 @@ def editor_stock_videos(q: str = "ocean waves", limit: int = 12,
                         user=Depends(auth.current_user)):
     """Vídeos de bancos livres p/ substituição (URL direta, duração, licença)."""
     return stock.search("video", q, limit=max(1, min(limit, 20)))
+
+@app.get("/api/editor/capabilities")
+def editor_capabilities(user=Depends(guarded_user)):
+    """Editor rápido: cache por cena, re-render só da cena alterada,
+    montagem por concat copy em 1920x1080 (16:9)."""
+    return editor.capabilities()
+
+@app.get("/api/productions/{pid}/editor-cache")
+def editor_cache(pid: str, user=Depends(auth.current_user)):
+    _own_production(pid, user)
+    return editor.cache_stats(pid)
 
 @app.post("/api/productions/{pid}/scenes/{scene_id}/replace")
 def replace_scene(pid: str, scene_id: str, data: ReplaceSceneIn,

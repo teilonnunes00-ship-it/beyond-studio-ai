@@ -283,11 +283,57 @@ def _attribution(candidate: dict, score: float) -> dict:
     }
 
 
+def _apply_visual_audit(scenes, attributions):
+    """Auditoria visual pós-escolha (visual_audit.py), sem quebrar o plano.
+
+    Anexa ``auditoria`` em cada cena; cena escolhida BLOQUEADA (conflito
+    forte, ex.: narração do Sol com imagem da Lua) tenta as alternativas
+    seguintes e troca pela primeira não bloqueada, registrando a troca.
+    Sem alternativa válida, mantém a escolhida sinalizada para o
+    storyboard decidir — nunca gera IA nem descarta em silêncio.
+    Devolve (attributions atualizadas, resumo da auditoria).
+    """
+    from . import visual_audit
+    resumo = {"ok": 0, "aviso": 0, "bloqueado": 0, "total": 0, "trocas": []}
+    for scene in scenes:
+        audit = visual_audit.audit_scene(
+            scene["narration"], scene.get("chosen"),
+            alternatives=scene.get("alternatives"))
+        if audit["status"] == "bloqueado" and scene.get("alternatives"):
+            for pos, alt in enumerate(scene["alternatives"]):
+                alt_audit = visual_audit.audit_scene(
+                    scene["narration"], alt)
+                if alt_audit["status"] == "bloqueado":
+                    continue
+                old = scene["chosen"]
+                remaining = [a for i, a in enumerate(scene["alternatives"])
+                             if i != pos]
+                scene["chosen"] = alt
+                scene["alternatives"] = remaining + [old]
+                scene["auditoria_troca"] = {
+                    "de": old.get("title", ""), "para": alt.get("title", ""),
+                    "motivo": audit["motivo"]}
+                scene["decision_reason"] += (
+                    "; auditoria bloqueou a primeira escolha "
+                    f"({audit['motivo']}) e trocou pela alternativa seguinte")
+                resumo["trocas"].append(scene["index"])
+                audit = alt_audit
+                break
+        scene["auditoria"] = audit
+        resumo[audit["status"]] += 1
+        resumo["total"] += 1
+    # Atribuições acompanham a escolha final de cada cena de banco.
+    attributions = [{"scene_index": s["index"], **s["chosen"]}
+                    for s in scenes
+                    if s.get("decision") == "banco" and s.get("chosen")]
+    return attributions, resumo
+
+
 def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                  style: str = "", target_seconds: float = 0,
                  search_banks: bool = True, candidates_per_scene: int = 6,
                  search_fn=None, use_drive_bank: bool = True,
-                 drive_search_fn=None) -> dict:
+                 drive_search_fn=None, audit: bool = True) -> dict:
     """Plano visual completo: cena a cena, banco vs IA, com atribuições.
 
     ``search_fn(media, query, limit)`` é injetável para testes; por padrão
@@ -413,6 +459,10 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                     "note": "banco sem material adequado; gerar no ComfyUI/FLUX"}
                 counts["gerar_ia"] += 1
         scenes.append(scene)
+    auditoria_resumo = None
+    if audit:
+        attributions, auditoria_resumo = _apply_visual_audit(
+            scenes, attributions)
     return {
         "module": "BEYOND VISUAL AI",
         "title": title,
@@ -423,6 +473,7 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
         "total_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
         "scene_count": len(scenes),
         "summary": counts,
+        "auditoria_resumo": auditoria_resumo,
         "scenes": scenes,
         "attributions": attributions,
         "roadmap": ["storyboard visual na interface (aprovar/rejeitar/substituir)",

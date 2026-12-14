@@ -132,3 +132,37 @@ real; ACE-Step/clonagem de voz são roadmap GPU.
   sem brilho/glow nem efeitos 3D (realismo).
 - Música ambiente sem batida, quase some no pale blue dot, whoosh
   sintetizado a cada transição. Flags BEYOND_CINEMATIC_* desligam.
+
+## Atualização geral (14 dez 2026) — só vídeo narrado
+- Auditoria automática de imagem ANTES do render: confere objeto da
+  narração x nome/tags/descrição da imagem; conflito forte (Sol x Lua)
+  bloqueia e tenta a alternativa seguinte; sem evidência = aviso para
+  revisão humana. Sem modelo de visão grande local: metadado errado
+  pode passar; sinal de cor (PIL) é fraco e nunca bloqueia sozinho.
+- Storyboard aprovável (API): plano vira cenas com miniatura, narração,
+  origem/licença, transição e auditoria; aprovar/trocar/rejeitar antes
+  de renderizar; render só libera com tudo aprovado ou tratado.
+  Endpoints: POST /api/storyboard, GET /api/storyboard/{id},
+  POST /api/storyboard/{id}/action. UI visual ainda é roadmap.
+- Roteirista mais forte: estrutura de documentário (gancho com pergunta
+  aberta, promessa, marcos em escalada com número forte sem inventar
+  estatística, respiros, clímax, fechamento+CTA), PT/EN; roteiro pronto
+  é preservado palavra por palavra. Modelo maior no Pod GPU via
+  BEYOND_LLM_URL/BEYOND_LLM_MODEL (Ollama/llama.cpp compatível OpenAI),
+  com fallback honesto para o motor local.
+- Editor rápido 1080p: cache por cena, re-render só da cena alterada,
+  montagem por concat copy em 1920x1080 (16:9). Legenda queimada ainda
+  re-encoda o todo (etapa declarada). BEYOND_EDITOR_CACHE=0 volta ao antigo.
+- Música ACE-Step: adapter pronto para o Pod GPU, opt-in
+  BEYOND_MUSIC_ENGINE=ace-step + BEYOND_ACE_STEP_URL/CMD; qualquer falha
+  cai para a orquestra procedural. Não instalado localmente; licença dos
+  pesos a verificar no setup do Pod.
+- Banco do Drive: 90 imagens 16:9, zero verticais (14 dez 2026); lote de
+  12 prompts 9:16 pronto; filtro de formato já recebe verticais novas.
+- Cadeado do site: migração Cloudflare Pages + Access preparada em
+  docs/CLOUDFLARE_LOCK.md, aguardando conta/aprovação do Teilon; o site
+  GitHub Pages continua público até lá.
+- Loop de resultado: só leitura e relatório (docs/RESULT_LOOP.md);
+  nunca alterar título/thumbnail/descrição/publicação sem ok dele.
+- Fora de escopo: servidor próprio (decisão/custo do Teilon) e
+  personagem (removido; flag legada desligada).
