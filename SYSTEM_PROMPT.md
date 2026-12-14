@@ -87,3 +87,13 @@ real; ACE-Step/clonagem de voz são roadmap GPU.
   (timing de legenda), o que ainda não está ligado.
 - Nada é publicado sem o ok do Teilon (Facebook/Instagram têm
   permissão ampla; TikTok/YouTube aguardam aprovação).
+
+## Agente de Sincronia + Título/CTA animados
+- Legenda enquadrada com o áudio: Whisper local (word timestamps) ouve a
+  narração e alinha o roteiro à voz real, palavra a palavra; texto exibido
+  é o do roteiro. Sem Whisper/alinhamento fraco, estimativa proporcional
+  registrada no diário. Padrão sem GPU; BEYOND_CAPTION_SYNC=0 desliga.
+- 15 fontes livres (display/condensada/serifada/moderna/script, OFL) e
+  7 animações de título/CTA: fade+zoom, slide up, pop elástico, máquina
+  de escrever, brilho/varredura, letras caindo, sublinhado animado —
+  combináveis com os 6 presets de legenda, com auto-ajuste de tamanho.

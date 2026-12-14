@@ -7,7 +7,7 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import agents, config, db, subtitles
+from . import agents, caption_sync, config, db, subtitles
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -267,10 +267,17 @@ def assemble(pid, prod):
     cta = (prod.get("final_cta") or "").strip()
     if (style and style.get("enabled")) or texts or opening or cta:
         ass = workdir / "legendas.ass"
+        # Agente de Sincronia: tempos reais da voz (Whisper) alinhados ao
+        # roteiro; fallback proporcional registrado no diário.
+        synced, sync_report = caption_sync.sync_scenes(
+            scenes, base, language="en" if english else "pt")
+        db.event(pid, "Agente de Sincronia",
+                 f"Legenda: {sync_report['method']} — {sync_report['detail']}")
         ass.write_text(subtitles.build_ass(
             scenes, style or subtitles.default_style(), texts,
             aspect=prod.get("aspect", "9:16"),
-            opening_title=opening, final_cta=cta), encoding="utf-8")
+            opening_title=opening, final_cta=cta,
+            synced_timings=synced), encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
     else:
         import shutil

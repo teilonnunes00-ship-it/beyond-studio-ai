@@ -8,11 +8,16 @@ Modelos (presets) de legenda queimada no vídeo:
 - bold_viral: fonte pesada, caixa alta, contorno forte, palavra-chave colorida
 - neon_caixa: caixa semitransparente + brilho (BorderStyle 3 + \\blur)
 
-Timings palavra a palavra: distribuídos proporcionalmente ao tamanho das
-palavras dentro da duração da cena (estimativa — sem alinhamento forçado).
-Com BEYOND_WHISPER_WORDS=1 e faster-whisper + modelo local disponíveis,
-tenta usar word timestamps do Whisper sobre o áudio final; se a contagem
-de palavras divergir muito do roteiro, volta para a estimativa.
+Timings palavra a palavra: o Agente de Sincronia (caption_sync.py) ouve a
+narração com Whisper (word timestamps) e alinha o roteiro à voz real —
+é o padrão no modo sem GPU (BEYOND_CAPTION_SYNC=0 desliga). Sem Whisper
+ou com alinhamento fraco, volta para a estimativa proporcional ao tamanho
+das palavras, registrando o método usado.
+
+Títulos de abertura e CTA final têm presets próprios de animação
+(TITLE_ANIMATIONS: fade+zoom, slide up, pop elástico, máquina de
+escrever, brilho/varredura, letras caindo, sublinhado animado),
+combináveis com qualquer preset de legenda e fonte do catálogo.
 
 Textos na tela: lista persistida na produção
 [{text, start, end, position, preset, kind}] — título de abertura, CTA
@@ -27,14 +32,36 @@ FONTS_DIR = config.ROOT / "assets" / "fonts"
 
 # Fontes livres (OFL) empacotadas em assets/fonts + fontes do sistema.
 FONTS = [
-    {"family": "Anton", "label": "Anton (impacto)", "source": "Google Fonts OFL"},
-    {"family": "Archivo Black", "label": "Archivo Black (pesada)", "source": "Google Fonts OFL"},
-    {"family": "Bebas Neue", "label": "Bebas Neue (alta/estreita)", "source": "Google Fonts OFL"},
-    {"family": "Montserrat", "label": "Montserrat", "source": "Google Fonts OFL"},
-    {"family": "Poppins", "label": "Poppins SemiBold", "source": "Google Fonts OFL"},
-    {"family": "Playfair Display", "label": "Playfair Display (elegante)", "source": "Google Fonts OFL"},
-    {"family": "Noto Sans", "label": "Noto Sans (sistema)", "source": "sistema"},
-    {"family": "DejaVu Sans", "label": "DejaVu Sans (sistema)", "source": "sistema"},
+    {"family": "Anton", "label": "Anton (impacto)", "category": "display",
+     "file": "Anton-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Archivo Black", "label": "Archivo Black (pesada)", "category": "display",
+     "file": "ArchivoBlack-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Bebas Neue", "label": "Bebas Neue (alta/estreita)", "category": "condensada",
+     "file": "BebasNeue-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Oswald", "label": "Oswald (condensada moderna)", "category": "condensada",
+     "file": "Oswald.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Russo One", "label": "Russo One (tech/game)", "category": "display",
+     "file": "RussoOne-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Bangers", "label": "Bangers (quadrinhos)", "category": "display",
+     "file": "Bangers-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Pacifico", "label": "Pacifico (manuscrita)", "category": "script",
+     "file": "Pacifico-Regular.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Cinzel", "label": "Cinzel (épica romana)", "category": "serifada",
+     "file": "Cinzel.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Playfair Display", "label": "Playfair Display (elegante)", "category": "serifada",
+     "file": "PlayfairDisplay.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Lora", "label": "Lora (serifada de leitura)", "category": "serifada",
+     "file": "Lora.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Montserrat", "label": "Montserrat", "category": "moderna",
+     "file": "Montserrat.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Poppins", "label": "Poppins SemiBold", "category": "moderna",
+     "file": "Poppins-SemiBold.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Space Grotesk", "label": "Space Grotesk (tech moderna)", "category": "moderna",
+     "file": "SpaceGrotesk.ttf", "license": "OFL 1.1", "source": "Google Fonts"},
+    {"family": "Noto Sans", "label": "Noto Sans (sistema)", "category": "moderna",
+     "file": None, "license": "OFL 1.1", "source": "sistema"},
+    {"family": "DejaVu Sans", "label": "DejaVu Sans (sistema)", "category": "moderna",
+     "file": None, "license": "livre (Bitstream Vera)", "source": "sistema"},
 ]
 _FONT_FAMILIES = {f["family"] for f in FONTS}
 
@@ -96,10 +123,112 @@ PRESETS = {
 POSITIONS = {"top": 8, "center": 5, "bottom": 2}  # alinhamentos ASS (numpad)
 
 
+# --- Animações de título de abertura / CTA final (ASS/libass) -----------
+TITLE_ANIMATIONS = {
+    "fade_zoom": {"label": "Fade + zoom",
+                  "description": "Surge suave crescendo até o tamanho final."},
+    "slide_up": {"label": "Slide up",
+                 "description": "Sobe de baixo com fade, cara de trailer."},
+    "pop_elastico": {"label": "Pop elástico",
+                     "description": "Estoura maior e assenta com elástico."},
+    "maquina_escrever": {"label": "Máquina de escrever",
+                         "description": "Letra a letra com cursor."},
+    "brilho_varredura": {"label": "Brilho / varredura de luz",
+                         "description": "Um brilho dourado varre o texto palavra a palavra."},
+    "letras_caindo": {"label": "Letras caindo",
+                      "description": "Cada letra cai no lugar, uma após a outra."},
+    "sublinhado": {"label": "Sublinhado animado",
+                   "description": "Texto surge e uma linha cresce embaixo dele."},
+}
+
+
+def _title_events(text, start, end, style_name, animation, style, play_w, play_h, position):
+    """Eventos ASS de um título/CTA animado. Retorna [(ini, fim, estilo, corpo)]."""
+    dur_ms = max(300, int((end - start) * 1000))
+    fade_out = min(350, dur_ms // 4)
+    cx = play_w // 2
+    y = {"top": int(play_h * 0.16), "center": play_h // 2,
+         "bottom": int(play_h * 0.79)}.get(position, int(play_h * 0.16))
+    # Auto-ajuste: título longo/fonte larga não pode vazar da tela.
+    base_size = style["size"] * 1.35 * play_w / 720
+    est_w = len(text) * base_size * 0.62
+    fit = min(1.0, (play_w * 0.92) / max(1.0, est_w))
+    fs_tag = f"\\fs{int(base_size * fit)}" if fit < 1.0 else ""
+    esc = _escape(text)
+    if animation == "slide_up":
+        body = (f"{{\\move({cx},{y + 90},{cx},{y},0,450){fs_tag}"
+                f"\\fad(250,{fade_out})}}{esc}")
+        return [(start, end, style_name, body)]
+    if animation == "pop_elastico":
+        body = (f"{{\\pos({cx},{y}){fs_tag}\\fscx30\\fscy30"
+                f"\\t(0,220,\\fscx118\\fscy118)"
+                f"\\t(220,380,\\fscx96\\fscy96)"
+                f"\\t(380,520,\\fscx100\\fscy100)"
+                f"\\fad(80,{fade_out})}}{esc}")
+        return [(start, end, style_name, body)]
+    if animation == "maquina_escrever":
+        letters = list(text)
+        step = min(0.09, max(0.03, (end - start - 0.6) / max(1, len(letters))))
+        events = []
+        for i in range(len(letters)):
+            ini = start + i * step
+            fim = start + (i + 1) * step if i < len(letters) - 1 else end
+            prefix = _escape(text[:i + 1])
+            cursor = ("{\\c" + _ass_color(style["highlight"]) + "}▌") \
+                if i < len(letters) - 1 else ""
+            events.append((ini, fim, style_name,
+                           f"{{\\pos({cx},{y}){fs_tag}}}{prefix}{cursor}"))
+        return events
+    if animation == "brilho_varredura":
+        words = text.split()
+        sweep = max(400, min(1400, dur_ms - fade_out - 200))
+        per = max(1, sweep // max(1, len(words)))
+        body = "".join(
+            f"{{\\kf{max(1, per // 10)}}}{_escape(w)} " for w in words).strip()
+        # karaokê suave: Primary = brilho, Secondary = cor base (estilo Tela)
+        return [(start, end, style_name,
+                 f"{{\\pos({cx},{y}){fs_tag}\\blur1\\fad(150,{fade_out})}}{body}")]
+    if animation == "letras_caindo":
+        letters = list(text)
+        # largura estimada por letra p/ posicionar cada uma (fonte display)
+        size = base_size * fit
+        char_w = size * 0.62
+        x0 = cx - char_w * len(letters) / 2
+        events = []
+        for i, ch in enumerate(letters):
+            if ch == " ":
+                continue
+            ini = start + i * 0.055
+            x = int(x0 + char_w * (i + 0.5))
+            body = (f"{{\\move({x},{y - 160},{x},{y},0,340){fs_tag}"
+                    f"\\fad(120,{fade_out})}}{_escape(ch)}")
+            events.append((ini, end, style_name, body))
+        return events or [(start, end, style_name, esc)]
+    if animation == "sublinhado":
+        line = "─" * max(6, min(28, len(text)))
+        events = [(start, end, style_name,
+                   f"{{\\pos({cx},{y}){fs_tag}\\fad(200,{fade_out})"
+                   f"\\fscx80\\fscy80\\t(0,300,\\fscx100\\fscy100)}}{esc}")]
+        events.append((start + 0.25, end, style_name,
+                       f"{{\\pos({cx},{y + int(style['size'] * 0.95)})"
+                       f"\\c{_ass_color(style['highlight'])}"
+                       f"\\fscx0\\t(0,550,\\fscx100)\\fad(0,{fade_out})}}"
+                       f"{line}"))
+        return events
+    # fade_zoom (padrão)
+    body = (f"{{\\pos({cx},{y}){fs_tag}\\fad(250,{fade_out})"
+            f"\\fscx70\\fscy70\\t(0,450,\\fscx100\\fscy100)}}{esc}")
+    return [(start, end, style_name, body)]
+
+
 def default_style(preset="karaoke"):
     base = dict(PRESETS.get(preset) or PRESETS["karaoke"])
     base["preset"] = preset if preset in PRESETS else "karaoke"
     base["enabled"] = True
+    base["title_animation"] = "fade_zoom"
+    base["cta_animation"] = "pop_elastico"
+    base["title_font"] = "Cinzel"
+    base["cta_font"] = "Anton"
     return base
 
 
@@ -125,6 +254,12 @@ def normalize_style(raw):
         style["speed"] = max(0.4, min(2.5, float(raw.get("speed", style["speed"]))))
     except (TypeError, ValueError):
         pass
+    for key in ("title_animation", "cta_animation"):
+        if raw.get(key) in TITLE_ANIMATIONS:
+            style[key] = raw[key]
+    for key in ("title_font", "cta_font"):
+        if raw.get(key) in _FONT_FAMILIES:
+            style[key] = raw[key]
     for key in ("animation", "enabled", "bold", "uppercase"):
         if key in raw:
             style[key] = bool(raw[key])
@@ -154,6 +289,8 @@ def normalize_screen_texts(raw):
             "position": item.get("position") if item.get("position") in POSITIONS else "top",
             "preset": item.get("preset") if item.get("preset") in PRESETS else "bold_viral",
             "kind": str(item.get("kind", "texto"))[:24],
+            "animation": item.get("animation") if item.get("animation") in TITLE_ANIMATIONS else None,
+            "font": item.get("font") if item.get("font") in _FONT_FAMILIES else None,
         })
     return out[:40]
 
@@ -219,13 +356,13 @@ def _chunks(words, size=3):
     return [words[i:i + size] for i in range(0, len(words), size)]
 
 
-def _caption_events(scenes, style):
+def _caption_events(scenes, style, synced_timings=None):
     """Eventos ASS das falas (narração/diálogo) cena a cena."""
     events, t = [], 0.0
     preset = style["preset"]
     anim = style.get("animation", True)
     speed = style.get("speed", 1.0)
-    for scene in scenes:
+    for idx, scene in enumerate(scenes):
         dur = float(scene.get("duration_seconds") or 0)
         text = (scene.get("dialogue") or scene.get("narration") or "").strip()
         if text and dur > 0:
@@ -233,7 +370,15 @@ def _caption_events(scenes, style):
                 text = text.lower()
             if style.get("uppercase"):
                 text = text.upper()
-            timings = word_timings(text, t, dur)
+            synced = (synced_timings[idx]
+                      if synced_timings and idx < len(synced_timings) else None)
+            if synced and len(synced) == len(text.split()):
+                # tempos reais da voz (Agente de Sincronia); texto do roteiro
+                words = text.split()
+                timings = [(words[i], ini, fim)
+                           for i, (_w, ini, fim) in enumerate(synced)]
+            else:
+                timings = word_timings(text, t, dur)
             if preset == "karaoke" and anim:
                 # grupos de até 6 palavras: legenda legível, sem parede de texto
                 for group in _chunks(timings, 6):
@@ -278,34 +423,49 @@ def _caption_events(scenes, style):
 
 
 def build_ass(scenes, style, screen_texts=None, aspect="9:16",
-              opening_title="", final_cta=""):
+              opening_title="", final_cta="", synced_timings=None):
     """Monta o arquivo ASS completo (legendas + textos na tela)."""
     style = normalize_style(style)
     play_w, play_h = SIZES.get(aspect, SIZES["9:16"])
-    events, total = _caption_events(scenes, style)
+    events, total = _caption_events(scenes, style, synced_timings)
     texts = normalize_screen_texts(screen_texts)
     if opening_title:
         texts.insert(0, {"text": opening_title, "start": 0.2,
                          "end": min(3.2, total or 3.2), "position": "top",
-                         "preset": "bold_viral", "kind": "titulo"})
+                         "preset": "bold_viral", "kind": "titulo",
+                         "animation": style.get("title_animation"),
+                         "font": style.get("title_font")})
     if final_cta and total > 1:
         texts.append({"text": final_cta, "start": max(0.0, total - 3.2),
                       "end": total, "position": "bottom",
-                      "preset": "bold_viral", "kind": "cta"})
+                      "preset": "bold_viral", "kind": "cta",
+                      "animation": style.get("cta_animation"),
+                      "font": style.get("cta_font")})
     screen_styles = {}
     for item in texts:
-        key = (item["preset"], item["position"])
+        font = item.get("font") or style["font"]
+        key = (item["preset"], item["position"], font,
+               item.get("animation") == "brilho_varredura")
         if key not in screen_styles:
             name = f"Tela{len(screen_styles) + 1}"
             sub = normalize_style({**style, "preset": item["preset"],
-                                   "position": item["position"]})
+                                   "position": item["position"], "font": font})
+            if item.get("animation") == "brilho_varredura":
+                # karaokê \kf: Secondary antes, Primary depois da varredura
+                sub["color"], sub["highlight"] = sub["highlight"], sub["color"]
             screen_styles[key] = (name, sub)
-        name, _ = screen_styles[key]
+        name, sub = screen_styles[key]
         text = item["text"].upper() if PRESETS[item["preset"]].get("uppercase") \
             or item["kind"] in ("titulo", "cta") else item["text"]
-        tag = "{\\fad(200,200)\\fscx70\\fscy70\\t(0,220,\\fscx100\\fscy100)}" \
-            if style.get("animation", True) else ""
-        events.append((item["start"], item["end"], name, tag + _escape(text)))
+        animation = item.get("animation")
+        if animation in TITLE_ANIMATIONS and style.get("animation", True):
+            events.extend(_title_events(
+                text, item["start"], item["end"], name, animation,
+                sub, play_w, play_h, item["position"]))
+        else:
+            tag = "{\\fad(200,200)\\fscx70\\fscy70\\t(0,220,\\fscx100\\fscy100)}" \
+                if style.get("animation", True) else ""
+            events.append((item["start"], item["end"], name, tag + _escape(text)))
     lines = [
         "[Script Info]", "Title: Beyond Studio AI", "ScriptType: v4.00+",
         f"PlayResX: {play_w}", f"PlayResY: {play_h}", "WrapStyle: 0",
@@ -348,4 +508,11 @@ def catalog():
                          "description": v["description"],
                          "defaults": normalize_style({"preset": k})}
                         for k, v in PRESETS.items()],
-            "fonts": FONTS, "positions": list(POSITIONS)}
+            "fonts": FONTS, "positions": list(POSITIONS),
+            "title_animations": [{"id": k, "label": v["label"],
+                                  "description": v["description"]}
+                                 for k, v in TITLE_ANIMATIONS.items()],
+            "caption_sync": {"agent": "Agente de Sincronia (Whisper word "
+                             "timestamps + alinhamento ao roteiro)",
+                             "env": "BEYOND_CAPTION_SYNC=0 desliga; sem "
+                             "Whisper, estimativa proporcional"}}

@@ -101,6 +101,16 @@ Funcionando: launcher publicado, L40 instalada e testada, produções
 GPU e sem GPU entregues e publicadas, editor, legendas, bancos.
 Pendente: chave RunPod no celular do dono, Pexels (emissão pausada),
 A14B+LightX2V, LoRA de personagem, voz clonada, música gerada,
-sincronia de legenda por palavra (Whisper timestamps).
+storyboard visual na interface, edição por texto/inpainting.
 Repo: github.com/teilonnunes00-ship-it/beyond-studio-ai (público)
 Site: teilonnunes00-ship-it.github.io/beyond-studio-ai
+
+## Agente de Sincronia + Título/CTA animados
+- Legenda enquadrada com o áudio: Whisper local (word timestamps) ouve a
+  narração e alinha o roteiro à voz real, palavra a palavra; texto exibido
+  é o do roteiro. Sem Whisper/alinhamento fraco, estimativa proporcional
+  registrada no diário. Padrão sem GPU; BEYOND_CAPTION_SYNC=0 desliga.
+- 15 fontes livres (display/condensada/serifada/moderna/script, OFL) e
+  7 animações de título/CTA: fade+zoom, slide up, pop elástico, máquina
+  de escrever, brilho/varredura, letras caindo, sublinhado animado —
+  combináveis com os 6 presets de legenda, com auto-ajuste de tamanho.
