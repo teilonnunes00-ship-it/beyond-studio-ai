@@ -233,6 +233,8 @@ def score_candidate(candidate: dict, terms: str, material_type: str,
     narration_words = set(re.findall(r"[a-z0-9]+", _norm(narration)))
     if candidate.get("drive_bank"):
         score += 0.25  # banco oficial do Teilon vem primeiro
+        if candidate.get("kind") == "video":
+            score += 0.05  # clipe com movimento > imagem parada
     elif source == "NASA" and narration_words & _SPACE_WORDS:
         score += 0.15
     elif source in ("Pixabay", "Pexels", "Wikimedia Commons"):
@@ -272,6 +274,7 @@ def _attribution(candidate: dict, score: float) -> dict:
         "width": candidate.get("width"),
         "height": candidate.get("height"),
         "duration": candidate.get("duration"),
+        "kind": candidate.get("kind", "image"),
         "drive_file_id": candidate.get("drive_file_id", ""),
         "drive_bank": bool(candidate.get("drive_bank")),
         "aspect": candidate.get("aspect", ""),
@@ -391,7 +394,7 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
             # 1) Banco oficial do Teilon (Drive), com filtro rígido de
             # formato: 16:9 nunca entra em vídeo vertical (e vice-versa).
             drive_ranked, drive_note = [], ""
-            if use_drive_bank and media == "image":
+            if use_drive_bank:  # imagens e clipes de vídeo do banco
                 try:
                     if drive_search_fn is None:
                         from . import drive_bank
@@ -420,7 +423,12 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                 scene["decision"] = "banco"
                 scene["chosen"] = drive_ranked[0]
                 scene["alternatives"] = drive_ranked[1:4]
-                scene["decision_reason"] += "; material do banco do Drive do Teilon"
+                kind_label = ("clipe de vídeo" if drive_ranked[0].get("kind") == "video"
+                              else "imagem")
+                scene["decision_reason"] += (
+                    f"; {kind_label} do banco do Drive do Teilon")
+                if drive_ranked[0].get("kind") == "video":
+                    scene["framing"]["movement"] = "movimento do próprio clipe"
                 attributions.append({"scene_index": idx, **drive_ranked[0]})
                 counts["banco"] += 1
                 scenes.append(scene)

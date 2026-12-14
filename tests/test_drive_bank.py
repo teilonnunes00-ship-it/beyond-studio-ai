@@ -14,6 +14,14 @@ def drive_file(fid, name, w=1920, h=1080):
             "imageMediaMetadata": {"width": w, "height": h}}
 
 
+def drive_video(fid, name, w=864, h=480, dur_ms=8000):
+    return {"id": fid, "name": name, "mimeType": "video/mp4",
+            "webViewLink": f"https://drive.google.com/file/d/{fid}/view",
+            "modifiedTime": "2026-12-14T00:00:00Z",
+            "videoMediaMetadata": {"width": w, "height": h,
+                                   "durationMillis": str(dur_ms)}}
+
+
 class FakeDrive:
     """Conector falso: status conectado + listagem mutável (pasta cresce)."""
     def __init__(self, files):
@@ -137,3 +145,45 @@ class TestVisualIntegration(DriveBankTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVideoClips(DriveBankTestCase):
+    def test_video_catalogado_buscado_e_filtro_de_formato(self):
+        fake = FakeDrive([
+            drive_file("a1", "Cena 01 - Buraco Negro - 16x9 1920x1080.jpg"),
+            drive_video("v10", "Video Cena V10 - Buraco Negro - 16x9 864x480.mp4"),
+            drive_file("j1", "catalogo.json") | {"mimeType": "application/json"},
+        ])
+        result = drive_bank.sync(runner=fake, force=True)
+        self.assertEqual(len(result["items"]), 2)  # json fora
+        video = [i for i in result["items"] if i["kind"] == "video"][0]
+        self.assertEqual(video["duration"], 8.0)
+        self.assertEqual(video["aspect"], "16:9")
+        # busca em inglês casa o nome em português; vídeo vem primeiro
+        found = drive_bank.search_candidates("black hole", "16:9", runner=fake)
+        self.assertEqual(found["results"][0]["drive_file_id"], "v10")
+        self.assertEqual(found["results"][0]["kind"], "video")
+        # filtro rígido vale p/ vídeo também: 16:9 não entra em vertical
+        found_v = drive_bank.search_candidates("black hole", "9:16", runner=fake)
+        self.assertEqual(found_v["results"], [])
+        self.assertEqual(found_v["rejected_format"], 2)
+        # media= filtra por tipo
+        only_img = drive_bank.search_candidates(
+            "black hole", "16:9", runner=fake, media="image")
+        self.assertEqual([r["drive_file_id"] for r in only_img["results"]],
+                         ["a1"])
+
+    def test_plano_visual_escolhe_clipe_do_banco(self):
+        fake = FakeDrive([drive_video(
+            "v10", "Video Cena V10 - Buraco Negro - 16x9 864x480.mp4")])
+        plan = visual_ai.plan_visuals(
+            "Um buraco negro devora a luz ao redor.",
+            aspect="16:9",
+            search_fn=lambda media, q, limit=6: {"results": [], "errors": []},
+            drive_search_fn=lambda q, a, limit=6: drive_bank.search_candidates(
+                q, a, limit=limit, runner=fake))
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["decision"], "banco")
+        self.assertEqual(scene["chosen"]["kind"], "video")
+        self.assertEqual(scene["chosen"]["duration"], 8.0)
+        self.assertIn("clipe de vídeo", scene["decision_reason"])

@@ -51,6 +51,11 @@ _SYNONYMS = {
     "aurora": "aurora", "telescope": "telescopio", "rocket": "foguete",
     "astronaut": "astronauta", "fish": "peixe", "whale": "baleia",
     "shark": "tubarao", "reef": "recife", "coral": "coral",
+    "black": "buraco negro", "hole": "negro", "milky": "via lactea",
+    "spiral": "espiral", "supernova": "supernova", "deep": "profundo",
+    "underwater": "submarino", "volcano": "vulcao", "lunar": "lunar lua",
+    "solar": "solar sol", "rings": "aneis", "full": "cheia",
+    "field": "campo", "colorful": "colorida", "colourful": "colorida",
 }
 
 
@@ -101,6 +106,10 @@ def status(runner=None) -> dict:
                             "vídeo (16:9 só em 16:9, 9:16 só em 9:16, "
                             "1:1 em 1:1; quadrada >=720px serve em todos)"),
             "catalog_items": len(catalog.get("items", [])),
+            "catalog_images": sum(1 for i in catalog.get("items", [])
+                                  if i.get("kind", "image") == "image"),
+            "catalog_videos": sum(1 for i in catalog.get("items", [])
+                                  if i.get("kind") == "video"),
             "catalog_synced_at": catalog.get("synced_at")}
     if err or not data:
         return {**base, "connected": False, "error": err or "sem resposta",
@@ -152,7 +161,8 @@ def tags_from_name(name: str):
 
 
 def _dimensions(file: dict):
-    meta = file.get("imageMediaMetadata") or {}
+    meta = (file.get("imageMediaMetadata")
+            or file.get("videoMediaMetadata") or {})
     width, height = meta.get("width"), meta.get("height")
     if not width or not height:  # nome costuma declarar 1920x1080 / 16x9
         m = re.search(r"(\d{3,4})x(\d{3,4})", file.get("name", ""))
@@ -163,8 +173,15 @@ def _dimensions(file: dict):
 
 def _catalog_item(file: dict) -> dict:
     width, height = _dimensions(file)
+    mime = file.get("mimeType", "")
+    video_meta = file.get("videoMediaMetadata") or {}
+    duration_ms = video_meta.get("durationMillis")
     return {"drive_file_id": file.get("id", ""), "name": file.get("name", ""),
-            "mime_type": file.get("mimeType", ""), "width": width,
+            "mime_type": mime,
+            "kind": "video" if str(mime).startswith("video/") else "image",
+            "duration": (round(int(duration_ms) / 1000, 1)
+                         if duration_ms else None),
+            "width": width,
             "height": height, "aspect": aspect_label(width, height),
             "tags": tags_from_name(file.get("name", "")),
             "page": file.get("webViewLink", ""),
@@ -206,7 +223,9 @@ def sync(runner=None, force: bool = False) -> dict:
                   "pageSize": 100,
                   "fields": ("nextPageToken,files(id,name,mimeType,"
                              "webViewLink,modifiedTime,size,"
-                             "imageMediaMetadata(width,height))")}
+                             "imageMediaMetadata(width,height),"
+                             "videoMediaMetadata(width,height,"
+                             "durationMillis))")}
         if page_token:
             params["pageToken"] = page_token
         data, err = runner(["files", "list", "--params", json.dumps(params)])
@@ -215,7 +234,7 @@ def sync(runner=None, force: bool = False) -> dict:
                     "items": catalog.get("items", []),
                     "synced_at": catalog.get("synced_at")}
         for f in data.get("files", []):
-            if str(f.get("mimeType", "")).startswith("image/"):
+            if str(f.get("mimeType", "")).startswith(("image/", "video/")):
                 items.append(_catalog_item(f))
         page_token = data.get("nextPageToken")
         if not page_token:
@@ -242,7 +261,7 @@ def _expanded_terms(query: str):
 
 
 def search_candidates(query: str, aspect: str, limit: int = 6,
-                      runner=None, catalog_items=None) -> dict:
+                      runner=None, catalog_items=None, media=None) -> dict:
     """Candidatos do Drive p/ a cena, já filtrados por formato.
 
     Devolve também quantos foram recusados só pelo formato, para o plano
@@ -256,6 +275,8 @@ def search_candidates(query: str, aspect: str, limit: int = 6,
     terms = _expanded_terms(query)
     ranked, rejected_format, rejected_relevance = [], 0, 0
     for item in catalog_items:
+        if media and item.get("kind", "image") != media:
+            continue
         haystack = set(item.get("tags", [])) | set(
             re.findall(r"[a-z0-9]+", _norm(item.get("name", ""))))
         hits = len(terms & haystack)
@@ -271,11 +292,14 @@ def search_candidates(query: str, aspect: str, limit: int = 6,
             "thumb": "", "source": SOURCE_NAME, "creator": "Teilon",
             "license": LICENSE, "page": item.get("page", ""),
             "width": item.get("width"), "height": item.get("height"),
-            "duration": None, "drive_file_id": item["drive_file_id"],
+            "kind": item.get("kind", "image"),
+            "duration": item.get("duration"),
+            "drive_file_id": item["drive_file_id"],
             "drive_bank": True, "aspect": item.get("aspect", ""),
             "tags": item.get("tags", []),
             "_relevance": round(relevance, 3)})
-    ranked.sort(key=lambda c: -c["_relevance"])
+    ranked.sort(key=lambda c: (-c["_relevance"],
+                               0 if c.get("kind") == "video" else 1))
     return {"results": ranked[:limit], "rejected_format": rejected_format,
             "rejected_relevance": rejected_relevance,
             "catalog_items": len(catalog_items), "sync_error": sync_error}
@@ -302,8 +326,8 @@ def capabilities() -> dict:
             "available": ["catálogo sincronizado da pasta (cresce sozinho)",
                           "busca antes dos bancos externos",
                           "filtro rígido de formato por proporção",
-                          "download sob demanda da imagem escolhida",
+                          "download sob demanda do material escolhido (imagem ou vídeo)",
                           "origem/licença registradas (própria)"],
             "limits": ["exige Google Drive conectado (passo do Teilon)",
-                       "só imagens da pasta; vídeos do Drive ainda não",
+                       "clipes de vídeo da pasta entram no catálogo e são preferidos à imagem parada em relevância igual",
                        "sem dimensões conhecidas a imagem é recusada"]}

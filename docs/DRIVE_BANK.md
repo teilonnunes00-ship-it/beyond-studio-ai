@@ -18,7 +18,7 @@ crescendo com o tempo).
 3. **A pasta cresce sozinha**: o catálogo (só metadados: nome, tags do
    nome descritivo, dimensões, proporção) é relistado com cache curto
    (5 min) ou via `POST /api/drive-bank/sync`. Imagem nova entra sem
-   recadastro. Só a imagem escolhida é baixada, sob demanda.
+   recadastro. Só o material escolhido é baixado, sob demanda. Imagens e clipes de vídeo da pasta entram no catálogo (14 dez 2026, noite: 90 imagens + 20 clipes); em relevância igual, o clipe com movimento é preferido à imagem parada, e o filtro de formato vale igual para vídeo.
 4. Origem sempre registrada: fonte "Drive do Teilon (Banco de
    imagens)", licença "Própria (Drive do Teilon)", autor Teilon,
    página do arquivo.
@@ -39,7 +39,6 @@ Configuração por ambiente (opcional): `BEYOND_DRIVE_BANK_FOLDER_ID`
 - `GET /api/drive-bank/capabilities` — o que existe e os limites.
 
 ## Limites honestos
-- Só imagens da pasta; vídeos do Drive ainda não entram.
 - No Pod GPU o conector do Drive não existe: lá o banco oficial fica
   indisponível e o plano usa bancos externos/IA (o status declara).
 - Tags vêm do nome descritivo; imagem com nome vago pode não ser achada
