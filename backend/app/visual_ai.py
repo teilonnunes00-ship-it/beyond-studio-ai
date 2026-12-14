@@ -32,7 +32,8 @@ MATERIAL_TYPES = ("foto_real", "video_arquivo", "imagem_ia", "ilustracao",
 
 DEFAULT_STYLE = ("documentário cinematográfico Beyond Curious, cores vivas "
                  "e saturadas, alto contraste, luz dourada, detalhe rico")
-NEGATIVE_PROMPT = ("escuro, preto, borrado, baixa qualidade, texto, "
+NEGATIVE_PROMPT = ("pessoa, personagem, protagonista, rosto, mãos, "
+                   "escuro, preto, borrado, baixa qualidade, texto, "
                    "marca d'água, deformado")
 
 ASPECT_SIZES = {"9:16": (768, 1344), "16:9": (1344, 768), "1:1": (1024, 1024)}
@@ -98,7 +99,8 @@ _IA_SIGNALS = [
      "cena futura/especulativa"),
     (r"\b(antes de existir|nascimento do universo|big bang|origem do universo)\b",
      "evento sem registro fotográfico"),
-    (r"\b(personagem|heroi|heroina|protagonista)\b", "personagem fictício consistente"),
+    # Vídeo narrado: menção a personagem NÃO cria personagem consistente;
+    # vira cena ilustrativa do tema, sem protagonista (14 dez 2026).
 ]
 _COMPOSITION_SIGNALS = [
     (r"\b(compar|tamanho|escala|dimens|diagrama|grafico|infografico|"
@@ -253,8 +255,8 @@ def flux_prompt(narration: str, material_type: str, style: str = "") -> str:
             "cgi_animacao": "quadro de animação CGI cinematográfica",
             }.get(material_type, "fotografia cinematográfica")
     return (f"{base}. {kind}, {style or DEFAULT_STYLE}, "
-            f"enquadramento pensado para vídeo vertical/documentário, "
-            f"sem texto na imagem")
+            f"enquadramento pensado para vídeo narrado/documentário, "
+            f"sem personagem, sem pessoas, sem texto na imagem")
 
 
 def _attribution(candidate: dict, score: float) -> dict:

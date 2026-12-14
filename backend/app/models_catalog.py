@@ -19,7 +19,7 @@ CATALOG = [
     # ---- keyframe / imagem ----
     {"id": "flux1-schnell", "stage": "keyframe", "name": "FLUX.1-schnell",
      "license": "Apache-2.0", "hardware": "GPU 12 GB+ (quantizado: menos)",
-     "role": "Quadro-chave de cada cena com a referência do personagem → alimenta o image-to-video",
+     "role": "Quadro-chave de cada cena do tema narrado → alimenta o image-to-video",
      "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_FLUX"},
     # ---- vídeo (difusão) ----
     {"id": "wan22", "stage": "video", "name": "Wan 2.2 TI2V-5B / A14B",
@@ -48,7 +48,7 @@ CATALOG = [
      "integration": "comfy_workflow", "env": "COMFYUI_WORKFLOW_HUNYUAN"},
     {"id": "local_preview", "stage": "video", "name": "Previz local do Beyond",
      "license": "Código próprio", "hardware": "CPU (sem GPU)",
-     "role": "Storyboard animado para aprovar cena/figurino sem gastar GPU; fallback final",
+     "role": "Storyboard animado narrado para aprovar cena sem gastar GPU; fallback final",
      "integration": "builtin", "env": ""},
     # ---- voz ----
     {"id": "kokoro", "stage": "voz", "name": "Kokoro-82M",
@@ -58,7 +58,7 @@ CATALOG = [
     {"id": "chatterbox", "stage": "voz", "name": "Chatterbox (multilíngue)",
      "license": "MIT (saída com marca d'água Perth)",
      "hardware": "GPU 8 GB+",
-     "role": "Clonagem de voz do personagem a partir de amostra curta",
+     "role": "Clonagem de voz do narrador a partir de amostra curta (roadmap)",
      "integration": "command", "env": "TTS_COMMAND_CHATTERBOX"},
     {"id": "qwen3-tts", "stage": "voz", "name": "Qwen3-TTS",
      "license": "Apache-2.0", "hardware": "GPU",

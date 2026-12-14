@@ -1,8 +1,13 @@
 # BEYOND STUDIO AI — Esqueleto do projeto
 
-Plataforma própria de geração de vídeo com IA: transforma uma ideia ou
-roteiro em vídeo completo (5–30 min ou testes de 30s–1min), com
-personagens consistentes, narração, música, legendas animadas e edição.
+Plataforma própria de VÍDEO NARRADO com IA: transforma uma ideia ou
+roteiro em vídeo narrado completo (5–30 min ou testes de 30s–1min),
+documentário/curiosidades, com narração, cenas do tema, música,
+legendas animadas e edição. SEM PERSONAGEM (14 dez 2026): ficha/
+protagonista/continuidade de personagem fora do escopo, atrás da
+flag legada BEYOND_CHARACTERS=1 desligada por padrão
+(docs/NARRATED_ONLY.md). Fogo no Peito/Espírito do Signo são
+projetos externos.
 Modelos abertos/gratuitos, sem depender de uma única API comercial.
 Dono e único usuário: Teilon.
 
@@ -30,17 +35,18 @@ Regras: nunca Secure, nunca duas ligadas, nunca apagar Pod original,
 preço conferido no catálogo antes de criar, cobrança por hora ligada.
 
 ## Os 8 agentes
-Roteirista · Diretor · Diretor de Arte · Continuidade (ficha fixa de
-personagem) · Produtor Visual · Diretor de Áudio · Editor · QC.
+Roteirista · Diretor · Diretor de Arte · Continuidade (coerência
+visual do tema, sem personagem) · Produtor Visual · Diretor de
+Áudio · Editor · QC.
 
 ## Modelos por etapa
 - Roteiro: Qwen3 (GGUF local) com fallback de motor local
 - Vídeo: Wan 2.2 TI2V-5B/A14B (Apache-2.0); fallback LTX → CogVideoX
   → SkyReels → Hunyuan → previz/bancos
-- Keyframes/consistência: FLUX.1-schnell (Apache-2.0) → image-to-video
+- Keyframes do tema narrado: FLUX.1-schnell (Apache-2.0) → image-to-video
 - Voz: Kokoro-82M (pt-BR e en-US) ORIGINAL por padrão, sem
-  humanização (opção explícita desligada); documentário/narração sem
-  personagem — protagonista só com ficha ou pedido explícito;
+  humanização (opção explícita desligada); só narração, sem
+  personagem (flag legada desligada);
   clonagem futura Chatterbox/Qwen3-TTS
 - Legendas: Whisper + 6 presets animados ASS/libass editáveis
   (karaokê, pop zoom, máquina de escrever, cinematográfico, bold viral,
@@ -106,7 +112,7 @@ legendas, desfazer. Presets de geração: rascunho/profissional/cinema
 Funcionando: launcher publicado, L40 instalada e testada, produções
 GPU e sem GPU entregues e publicadas, editor, legendas, bancos.
 Pendente: chave RunPod no celular do dono, Pexels (emissão pausada),
-A14B+LightX2V, LoRA de personagem, voz clonada, música gerada,
+A14B+LightX2V, voz clonada do narrador, música gerada,
 storyboard visual na interface, edição por texto/inpainting.
 Repo: github.com/teilonnunes00-ship-it/beyond-studio-ai (público)
 Site: teilonnunes00-ship-it.github.io/beyond-studio-ai

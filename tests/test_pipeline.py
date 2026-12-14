@@ -21,6 +21,10 @@ class TestAgents(unittest.TestCase):
         self.assertEqual(len(scenes), 300)  # 30 min
 
     def test_character_bible_in_every_prompt(self):
+        # Legado: ficha só entra com BEYOND_CHARACTERS=1 (padrão desligado,
+        # estúdio de vídeo narrado — decisão 14 dez 2026).
+        os.environ["BEYOND_CHARACTERS"] = "1"
+        self.addCleanup(os.environ.pop, "BEYOND_CHARACTERS", None)
         chars = [{"name": "Caio", "seed": 7, "appearance": "cabelo cacheado",
                   "wardrobe": "moletom bordô", "age_visual": "23 anos"}]
         scenes, _ = agents.roteirista("ideia", "", 60, chars, "cinematografico")

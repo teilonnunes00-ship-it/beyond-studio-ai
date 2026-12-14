@@ -198,7 +198,9 @@ class TestCorrecaoTeilon1408(unittest.TestCase):
         from backend.app import agents
         self.assertTrue(agents.narration_only(
             "documentario", "O mistério dos oceanos", ""))
-        self.assertFalse(agents.narration_only(
+        # 14 dez 2026: nem pedido explícito reativa personagem sem a
+        # flag legada — Fogo no Peito é projeto externo ao estúdio.
+        self.assertTrue(agents.narration_only(
             "serie", "Fogo no Peito: Caio e Brasa", ""))
         scenes, _ = agents.roteirista(
             "Mistérios do oceano profundo", "", 30, [], "documentario")

@@ -2,21 +2,24 @@
 
 **Visão:** transformar uma ideia em uma produção audiovisual completa usando inteligência artificial.
 
-Plataforma própria de produção de vídeos longos (5–30 min) com agentes especializados,
-memória de personagens, geração cena a cena, montagem automática e exportação em MP4.
+Plataforma própria de **vídeo narrado** longo (5–30 min, documentário/curiosidades)
+com agentes especializados, geração cena a cena, montagem automática e exportação
+em MP4. **Sem personagem** (decisão 14 dez 2026): o sistema antigo de ficha/
+protagonista/continuidade fica atrás da flag legada `BEYOND_CHARACTERS=1`,
+desligada por padrão — ver `docs/NARRATED_ONLY.md`.
 
 ## O que já funciona nesta versão (MVP 0.1)
 
 - **Interface web v2** (`frontend/`): visual dark cinematográfico, login/cadastro, sidebar com
-  Estúdio (presets, formulário em 4 passos, personagens dinâmicos), Produções (stats, progresso
+  Estúdio (presets narrados, formulário em 3 passos, sem personagem), Produções (stats, progresso
   ao vivo, player, cenas com keyframe e regeneração, diário dos agentes), Modelos (catálogo por
   etapa com disponibilidade real) e Bancos livres (busca imagem/vídeo/áudio). Sem frameworks nem
   imagens externas; responsiva para mobile.
 
-- Cadastro/login, projetos, personagens com ficha de continuidade (rosto, cabelo, figurino,
-  personalidade, voz, seed fixo, cor de identidade, notas de referência).
+- Cadastro/login e projetos de vídeo narrado. (Fichas de personagem antigas
+  continuam salvas no banco, fora do caminho; endpoints fechados sem a flag.)
 - Criação de produção: ideia ou roteiro, estilo (live action, 2D, 3D, cinematográfico,
-  documentário, série, educativo), formato 16:9 / 9:16 / 1:1, duração de 5 a 30 min
+  documentário (padrão), educativo, cinematográfico), formato 16:9 / 9:16 / 1:1, duração de 5 a 30 min
   (mais modo teste de 30 s).
 - **8 agentes** em pipeline auditável: Roteirista → Diretor → Diretor de Arte →
   Continuidade → Produtor Visual → Diretor de Áudio → Editor → Controle de Qualidade.
@@ -25,8 +28,8 @@ memória de personagens, geração cena a cena, montagem automática e exportaç
   30 min viram ~300 cenas. Nunca se gera o vídeo inteiro de uma vez.
 - Fila de geração com progresso, retomada após reinício (cenas prontas não regeneram),
   regeneração de cena individual e histórico de produções.
-- **Motor local (sem GPU):** previz animado real (v2) — personagens desenhados a partir da
-  ficha (pele, cabelo/tranças, figurino, colar, espírito de fogo com chifres), cenários por
+- **Motor local (sem GPU):** previz animado real (v2) — cenas do tema narrado
+  sem boneco/personagem, cenários por
   locação (corredor em perspectiva, praça com cordão de luzes, ponte, estação, floresta,
   quarto, cidade), expressões que variam por cena, vinheta + grão de filme, câmera com
   pan/zoom suaves, cama musical gerada, legendas + `.srt`, montagem FFmpeg e QC com ffprobe.
@@ -51,7 +54,7 @@ python3 -m venv .venv
 Abra http://localhost:8000, crie uma conta e gere um vídeo de teste (30 s) para validar
 o fluxo em ~1 minuto. Depois gere 5 minutos.
 
-Demo por linha de comando (cria usuário, projeto, personagem e produção de teste):
+Demo por linha de comando (cria usuário, projeto e produção narrada de teste):
 
 ```bash
 .venv/bin/python scripts/demo.py
@@ -89,7 +92,7 @@ docker-compose.yml  API + PostgreSQL + Redis (+ perfil GPU para ComfyUI)
   PostgreSQL + Redis + workers separados (desenho pronto em `docs/ARCHITECTURE.md`).
 - Voz: sem `TTS_COMMAND`, o áudio é cama musical + legendas. Kokoro-82M (Apache-2.0, pt-BR)
   é o TTS recomendado.
-- Consistência de personagem por difusão depende de imagem de referência/LoRA no workflow
+- Consistência visual do tema por difusão depende de keyframe no workflow
   do ComfyUI; a plataforma já injeta a ficha completa + seed fixo em todos os prompts.
 
 
@@ -120,7 +123,7 @@ na config validada), o Beyond ganhou, tudo testado sem GPU:
   terminate) se `RUNPOD_AUTO_STOP=1` + `RUNPOD_API_KEY` + `RUNPOD_POD_ID`
   no `.env`. Script manual: `scripts/runpod_stop.py`.
 - **Keyframe FLUX → Wan I2V** atrás de flag (`use_keyframe` na produção ou
-  `BEYOND_KEYFRAME=1`): referência do personagem (`reference_image`) ou
+  `BEYOND_KEYFRAME=1`): keyframe do tema narrado ou
   keyframe FLUX.1-schnell vira imagem inicial da cena. Workflows em
   `workflows/flux_keyframe_api_workflow.json` e `wan22_i2v_api_workflow.json`
   — **precisam validação na próxima sessão GPU**.
@@ -178,7 +181,7 @@ Archivo Black, Bebas Neue, Montserrat, Poppins, Playfair Display — Google
 Fonts OFL em `assets/fonts/` — mais Noto/DejaVu do sistema), tamanho, cores
 (texto/destaque/contorno), contorno, sombra, posição (topo/centro/baixo),
 margem, animação liga/desliga e velocidade, com **prévia ao vivo sobre o
-player**. Textos livres por tempo (título, nome de personagem, CTA) têm
+player**. Textos livres por tempo (título, número forte, CTA) têm
 entrada/saída e posição próprias. Aplicar re-renderiza só a queima ASS
 sobre a base sem legenda (`final_base.mp4`) — sem regenerar cenas e sem
 empilhar legenda sobre legenda.

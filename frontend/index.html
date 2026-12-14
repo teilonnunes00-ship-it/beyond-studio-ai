@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BEYOND STUDIO AI — da ideia ao filme</title>
-<meta name="description" content="Transforme uma ideia em uma produção audiovisual completa: roteiro, cenas consistentes, áudio, montagem e MP4.">
+<title>BEYOND STUDIO AI — vídeo narrado</title>
+<meta name="description" content="Transforme uma ideia em vídeo narrado completo: roteiro, narração, cenas do tema, música, legendas e MP4.">
 <link rel="stylesheet" href="styles.css">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#7c3aed">
@@ -23,9 +23,9 @@
   <div class="auth-grid">
     <div class="auth-copy">
       <div class="logo big">BEYOND<span>STUDIO&nbsp;AI</span></div>
-      <h1>Transforme uma ideia em uma <em>produção audiovisual completa</em>.</h1>
-      <p class="lead">Roteiro, direção, personagens que continuam os mesmos em todas as cenas,
-        áudio, montagem e MP4 — um estúdio inteiro de agentes trabalhando pela sua história.</p>
+      <h1>Transforme uma ideia em um <em>vídeo narrado completo</em>.</h1>
+      <p class="lead">Roteiro, narração, cenas do tema, música de fundo, legendas
+        sincronizadas e MP4 — documentário e curiosidades, sem personagem.</p>
       <div class="auth-stats" role="list">
         <div role="listitem"><strong>5–30 min</strong><span>vídeos longos, cena a cena</span></div>
         <div role="listitem"><strong>8 agentes</strong><span>roteiro à qualidade final</span></div>
@@ -147,7 +147,7 @@
           <legend><span class="step-num">1</span> História</legend>
           <div class="field">
             <label for="title">Título da produção</label>
-            <input id="title" required placeholder="Fogo no Peito — Episódio 1: A Mensagem">
+            <input id="title" required placeholder="Ex.: E se você voasse em linha reta pelo universo para sempre?">
           </div>
           <div class="field">
             <label for="idea">Ideia</label>
@@ -236,18 +236,11 @@
             </div>
             <div class="field">
               <label for="finalCta">CTA final na tela (opcional)</label>
-              <input id="finalCta" maxlength="160" placeholder="Ex.: Comenta CHAMA e segue a página">
+              <input id="finalCta" maxlength="160" placeholder="Ex.: Segue pra mais curiosidades">
             </div>
           </div>
         </fieldset>
 
-        <fieldset class="step">
-          <legend><span class="step-num">4</span> Personagens <span class="muted small">(memória de continuidade)</span></legend>
-          <p class="muted small">A ficha acompanha o personagem em todas as cenas e episódios:
-            aparência, cabelo, figurino, personalidade, voz e cor de identidade.</p>
-          <div id="charactersList"></div>
-          <button type="button" id="addCharBtn" class="btn ghost">+ Adicionar personagem</button>
-        </fieldset>
 
         <button id="generateBtn" class="btn primary huge" type="submit">Gerar vídeo</button>
         <p class="muted small center">O vídeo longo nunca é gerado de uma vez: são sequências e cenas
@@ -355,7 +348,7 @@
             <div id="screenTextsList"></div>
             <div class="row wrap">
               <div class="field grow"><label for="stText">Texto</label>
-                <input id="stText" maxlength="160" placeholder="Ex.: Caio, 23 — Áries"></div>
+                <input id="stText" maxlength="160" placeholder="Ex.: 26.000 anos-luz"></div>
               <div class="field"><label for="stStart">Entra aos (s)</label>
                 <input id="stStart" type="number" min="0" step="0.5" value="0"></div>
               <div class="field"><label for="stEnd">Sai aos (s)</label>

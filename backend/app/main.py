@@ -9,8 +9,10 @@ from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
 
 app = FastAPI(title="BEYOND STUDIO AI", version="0.1.0",
-              description="Plataforma de produção audiovisual com IA: ideia → roteiro → "
-                          "cenas consistentes → clipes → montagem → MP4.")
+              description="Estúdio de VÍDEO NARRADO com IA: ideia/roteiro → "
+                          "narração → cenas do tema → montagem → MP4. "
+                          "Sem personagem (flag legada BEYOND_CHARACTERS=1 "
+                          "reativa o sistema antigo, desligado por padrão).")
 ROOT = Path(__file__).resolve().parents[2]
 
 from fastapi import Header as _Header
@@ -39,14 +41,14 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: str; password: str
 class ProjectIn(BaseModel):
-    title: str; idea: str = ""; style: str = "cinematografico"; aspect: str = "16:9"
+    title: str; idea: str = ""; style: str = "documentario"; aspect: str = "16:9"
 class CharacterIn(BaseModel):
     name: str; role: str = "personagem"; age_visual: str = ""; appearance: str = ""
     hair: str = ""; wardrobe: str = ""; traits: str = ""; personality: str = ""
     voice: str = "narrador_ptbr"; reference_notes: str = ""; color: str = "#ffaa3c"
     reference_image: str = ""
 class ProductionIn(BaseModel):
-    title: str; idea: str; script: str = ""; style: str = "cinematografico"
+    title: str; idea: str; script: str = ""; style: str = "documentario"
     aspect: str = "16:9"; duration_minutes: float = Field(default=5, ge=0.1, le=30)
     engine: str = "local_preview"; preset: str = "profissional"
     gpu: str = "l40_community"; use_keyframe: bool = False
@@ -69,6 +71,8 @@ def health():
             if "127.0.0.1" in str(e.get("detail", "")):
                 e["detail"] = "worker GPU offline" if not e.get("available") else "ok"
     return {"status": "ok", "service": "BEYOND STUDIO AI", "version": "0.1.0",
+            "mode": "video_narrado",
+            "characters_enabled": config.characters_enabled(),
             "engines": engines,
             "llm": config.LLM_MODEL if config.LLM_BASE_URL else "motor local (sem LLM configurado)",
             "tts": "configurado" if config.TTS_COMMAND else "cama musical + legendas (sem TTS)",
@@ -240,7 +244,13 @@ def login(data: LoginIn):
     return {"token": auth.create_session(user["id"]),
             "user": {"id": user["id"], "email": user["email"], "name": user["name"]}}
 
-# ---- projetos e personagens ----
+# ---- projetos (personagem: legado atrás de BEYOND_CHARACTERS=1) ----
+def _require_characters_legacy():
+    if not config.characters_enabled():
+        raise HTTPException(
+            403, "Estúdio de vídeo narrado: sistema de personagem "
+                 "desligado (flag legada BEYOND_CHARACTERS=1 reativa; "
+                 "fichas antigas continuam salvas, fora do caminho)")
 @app.get("/api/projects")
 def list_projects(user=Depends(auth.current_user)):
     return db.q("SELECT * FROM projects WHERE owner_id=? ORDER BY created_at DESC", (user["id"],))
@@ -260,11 +270,13 @@ def _own_project(project_id, user):
 
 @app.get("/api/projects/{project_id}/characters")
 def list_characters(project_id: str, user=Depends(auth.current_user)):
+    _require_characters_legacy()
     _own_project(project_id, user)
     return db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at", (project_id,))
 
 @app.post("/api/projects/{project_id}/characters")
 def create_character(project_id: str, data: CharacterIn, user=Depends(auth.current_user)):
+    _require_characters_legacy()
     _own_project(project_id, user)
     c = {"id": db.uid(), "project_id": project_id, **data.model_dump(),
          "seed": agents.seed_for(project_id + data.name), "created_at": db.now()}
@@ -273,6 +285,7 @@ def create_character(project_id: str, data: CharacterIn, user=Depends(auth.curre
 
 @app.delete("/api/characters/{character_id}")
 def delete_character(character_id: str, user=Depends(auth.current_user)):
+    _require_characters_legacy()
     c = db.one("SELECT c.* FROM characters c JOIN projects p ON p.id=c.project_id "
                "WHERE c.id=? AND p.owner_id=?", (character_id, user["id"]))
     if not c:

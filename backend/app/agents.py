@@ -13,8 +13,8 @@ from . import config
 STYLE_PROMPTS = {
     "live_action": "photorealistic live action, cinematic lighting, shallow depth of field, 35mm film",
     "cinematografico": "cinematic film still, dramatic chiaroscuro lighting, anamorphic lens, film grain",
-    "animacao_2d": "2D hand-drawn animation, clean line art, expressive characters, vibrant flat colors",
-    "animacao_3d": "3D animated film, Pixar-quality rendering, soft global illumination, expressive characters",
+    "animacao_2d": "2D hand-drawn animation, clean line art, vibrant flat colors, no characters",
+    "animacao_3d": "3D rendered scene, soft global illumination, no characters",
     "documentario": "documentary footage, natural light, observational camera, realistic detail",
     "serie": "prestige TV series cinematography, consistent color grade, dramatic close-ups",
     "educativo": "clean educational explainer style, bright lighting, clear composition, infographic accents",
@@ -50,6 +50,19 @@ LOCATIONS = ["uma rua antiga ao amanhecer", "um corredor estreito com luz azul",
              "uma floresta de névoa baixa", "um café pequeno e acolhedor",
              "uma ponte sobre o rio ao pôr do sol", "um mercado colorido e barulhento"]
 
+# Câmeras do caminho narrado: enquadramento do TEMA, nunca de rosto/mãos/
+# personagem (decisão 14 dez 2026: só vídeo narrado).
+NARRATION_CAMERAS = [
+    "plano aberto que fecha lentamente sobre o tema",
+    "zoom lento de aproximação, câmera estável",
+    "panorâmica suave lateral revelando a paisagem",
+    "zoom lento de afastamento revelando a escala",
+    "tilt suave para cima, sensação de voo",
+    "plano detalhe do objeto narrado, foco nítido",
+    "movimento de avanço contínuo em linha reta",
+    "plano amplo espelhando a abertura, respiro calmo",
+]
+
 def seed_for(text: str) -> int:
     return int(hashlib.sha256(text.encode()).hexdigest()[:8], 16) % 2_000_000_000
 
@@ -64,21 +77,30 @@ _EXPLICIT_CHARACTER = re.compile(
     r"xispa|chispa|flecha)\b", re.IGNORECASE)
 
 def explicit_character_request(idea="", script="", characters=None):
-    """True só com ficha cadastrada ou pedido explícito no texto."""
+    """Legado: só com BEYOND_CHARACTERS=1. Com a flag desligada (padrão),
+    nenhum texto/ficha reativa personagem — o estúdio é só narração."""
+    if not config.characters_enabled():
+        return False
     if characters:
         return True
     return bool(_EXPLICIT_CHARACTER.search(f"{idea or ''}\n{script or ''}"))
 
 def narration_only(style="", idea="", script="", characters=None):
-    """Documentário/narração: sem protagonista nem ficha de personagem."""
-    if explicit_character_request(idea, script, characters):
-        return False
-    return True
+    """Caminho principal: vídeo narrado, sem protagonista nem ficha."""
+    if not config.characters_enabled():
+        return True
+    return not explicit_character_request(idea, script, characters)
+
+def _active_characters(characters):
+    """Personagens só existem com a flag legada ligada; senão, lista vazia
+    (dados salvos ficam no banco, fora do caminho quente)."""
+    return list(characters or []) if config.characters_enabled() else []
 
 # 1. Roteirista -------------------------------------------------------------
 def roteirista(idea, script, duration_seconds, characters, style):
     """Retorna (cenas_brutas, origem). Cada cena ~6s de tela."""
     target = max(3, round(duration_seconds / 6))
+    characters = _active_characters(characters)
     if config.LLM_BASE_URL:
         try:
             scenes = _llm_scenes(idea, script, target, characters, style)
@@ -236,7 +258,9 @@ def diretor(scenes, duration_seconds):
     for i, s in enumerate(scenes):
         act = ACTS[min(len(ACTS) - 1, i * len(ACTS) // max(1, len(scenes)))][0]
         s["sequence_name"] = act
-        s["camera"] = BEATS[i % len(BEATS)][1]
+        s["camera"] = (BEATS[i % len(BEATS)][1]
+                       if config.characters_enabled()
+                       else NARRATION_CAMERAS[i % len(NARRATION_CAMERAS)])
         s["duration_seconds"] = round(per, 2)
         s["idx"] = i
     return scenes
@@ -263,6 +287,7 @@ def character_bible(c):
             f"Reference: {c.get('reference_notes') or 'fixed character sheet'}")
 
 def continuidade(scenes, characters):
+    characters = _active_characters(characters)
     names = [c["name"] for c in characters]
     prev_location = None
     for s in scenes:
@@ -277,6 +302,7 @@ def continuidade(scenes, characters):
 
 # 5. Produtor visual ---------------------------------------------------------
 def produtor_visual(scenes, characters, art):
+    characters = _active_characters(characters)
     bibles = " | ".join(character_bible(c) for c in characters)
     base_seed = characters[0]["seed"] if characters and characters[0].get("seed") else 42
     for s in scenes:
@@ -290,12 +316,16 @@ def produtor_visual(scenes, characters, art):
             f"Action: {s['action']}. Camera: {s['camera']}. "
             f"Palette: {art['palette']}. {art['grade']}. "
             f"Aspect ratio {art['aspect']}, {identity}.")
-        s["negative_prompt"] = NEGATIVE
+        s["negative_prompt"] = (NEGATIVE if cast else
+                                "people, person, character, protagonist, "
+                                "face, hands, text, watermark, logo, "
+                                "blurry, low quality, dark, black")
         s["seed"] = base_seed + s["idx"]  # seed-base fixo do elenco + variação por cena
     return scenes
 
 # 6. Diretor de áudio --------------------------------------------------------
 def diretor_de_audio(scenes, characters):
+    characters = _active_characters(characters)
     voices = {c["name"]: (c.get("voice") or "narrador_ptbr") for c in characters}
     # Narração em inglês (ex.: Beyond Curious) usa voz en-US do Kokoro.
     text = " ".join((s.get("narration") or "") for s in scenes).lower()
@@ -325,9 +355,10 @@ def diretor_de_audio(scenes, characters):
 
 # 7. Editor e 8. QC vivem em pipeline.py (montagem FFmpeg + ffprobe) --------
 def build_bible(idea, style, aspect, duration_seconds, characters, origin):
+    characters = _active_characters(characters)
     art = diretor_de_arte(style, aspect)
     return {"idea": idea, "style": style, "aspect": aspect,
-            "mode": "personagens" if characters else "narracao_sem_personagem",
+            "mode": "personagens_legado" if characters else "video_narrado",
             "duration_seconds": duration_seconds, "script_origin": origin,
             "art_direction": art,
             "characters": [{**{k: c.get(k) for k in

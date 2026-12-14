@@ -14,7 +14,7 @@ let token = localStorage.getItem('beyond_token') || '';
 let user = null;
 try { user = JSON.parse(localStorage.getItem('beyond_user') || 'null'); } catch { user = null; }
 let authMode = 'login';
-let selectedStyle = 'cinematografico';
+let selectedStyle = 'documentario';
 let selectedAspect = '16:9';
 let stockType = 'image';
 let currentId = null;
@@ -29,14 +29,15 @@ let editorVideo = null;
 let editorSignature = '';
 
 const DURATIONS = [0.5, 5, 10, 15, 20, 25, 30];
+/* Só vídeo narrado (14 dez 2026): estilos de documentário/curiosidade,
+   sem personagem, sem série/novela. */
 const STYLES = [
-  ['cinematografico', 'Cinematográfico', 'Luz de cinema, câmera lenta, clima de filme'],
-  ['live_action', 'Live action', 'Realista, atores e locações reais'],
-  ['animacao_2d', 'Animação 2D', 'Desenho expressivo, ideal pra meme e série'],
-  ['animacao_3d', 'Animação 3D', 'Personagens 3D com volume e luz'],
   ['documentario', 'Documentário', 'Narração, imagens reais, tom jornalístico'],
-  ['serie', 'Série / novela', 'Episódios com gancho e continuidade'],
   ['educativo', 'Educativo', 'Explicativo, claro, passo a passo'],
+  ['cinematografico', 'Cinematográfico', 'Luz de cinema, câmera lenta, clima de filme'],
+  ['live_action', 'Live action', 'Realista, locações e natureza reais'],
+  ['animacao_2d', 'Animação 2D', 'Desenho expressivo do tema, sem personagem'],
+  ['animacao_3d', 'Animação 3D', 'Cenas 3D do tema com volume e luz'],
 ];
 const STYLE_LABEL = Object.fromEntries(STYLES.map(s => [s[0], s[1]]));
 const STATUS_LABEL = {
@@ -58,74 +59,37 @@ const ENGINE_LABEL = {
 };
 const ENGINE_HINT = {
   auto: 'Escolhe o melhor motor ligado nesta máquina e cai para o previz local se nenhum motor de difusão estiver disponível. A escolha fica registrada no diário.',
-  local_preview: 'Storyboard animado gerado nesta máquina (personagens da ficha, câmera, voz, música, legendas). Não é live action por difusão — é o animatic honesto sem GPU.',
+  local_preview: 'Storyboard animado narrado gerado nesta máquina (câmera, voz, música, legendas). Não é live action por difusão — é o animatic honesto sem GPU.',
   comfyui_wan: 'Difusão real via ComfyUI + Wan 2.2. Exige worker com GPU e workflow configurado; sem isso, a produção falha com o motivo no diário.',
   comfyui_ltx: 'Difusão via ComfyUI + LTX-2.x (GPU). Atenção: licença dos pesos é grátis abaixo de US$ 10 mi/ano de receita.',
   comfyui_cogvideox: 'Rascunho barato de difusão via ComfyUI + CogVideoX-2B (GPU modesta). Bom pra testar cena antes do render final.',
   comfyui_skyreels: 'Difusão via ComfyUI + SkyReels-V2 (GPU). Conferir a licença Skywork antes de uso comercial.',
   comfyui_hunyuan: 'Difusão via ComfyUI + HunyuanVideo 1.5 (GPU). Licença Tencent exclui UE, Reino Unido e Coreia do Sul.',
 };
-const VOICES = [
-  ['pf_dora', 'Dora — feminina pt-BR'],
-  ['pm_alex', 'Alex — masculina pt-BR'],
-  ['pm_santa', 'Santa — masculina grave pt-BR'],
-  ['narrador_ptbr', 'Narrador pt-BR (padrão)'],
-];
 const PRESETS = [
-  {
-    ico: '🔥', name: 'Fogo no Peito', desc: 'Novela de Áries com Caio, Brasa e Lia',
-    title: 'Fogo no Peito — Episódio 1: A Mensagem',
-    idea: 'Caio, um ariano de 23 anos, recebe uma mensagem misteriosa no celular: "Não confie na chama que acompanha você". Brasa, o espírito de fogo que vive no ombro esquerdo dele, desvia o olhar com um sorrisinho culpado. Lia, a melhor amiga investigadora, quer descobrir quem mandou — e quem Brasa protegia antes de Caio.',
-    style: 'serie', aspect: '9:16', durationIdx: 0,
-    characters: [
-      { name: 'Caio', role: 'protagonista', age_visual: '23 anos',
-        appearance: 'pele clara, cabelo castanho escuro ondulado bagunçado, barba leve, argolas pequenas nas orelhas',
-        hair: 'castanho escuro, ondulado e bagunçado',
-        wardrobe: 'moletom bordô com zíper sobre camiseta preta, colar com pingente de crânio de carneiro',
-        personality: 'impulsivo, leal, coração quente', voice: 'pm_alex', color: '#b03050' },
-      { name: 'Brasa', role: 'espírito de fogo', age_visual: 'espírito, ~20 cm',
-        appearance: 'espírito de fogo 3D que flutua sobre o ombro esquerdo de Caio, chifres curvos de carneiro, corpo de chama com centro amarelo-dourado e exterior laranja/vermelho, bracinhos e perninhas, cauda de fogo, olhos grandes e expressivos',
-        hair: 'chamas', wardrobe: '—', personality: 'sarcástico, protetor, esconde um segredo',
-        voice: 'pm_santa', color: '#ff7a30' },
-      { name: 'Lia', role: 'melhor amiga / investigadora', age_visual: '22 anos',
-        appearance: 'pele marrom escura, tranças longas presas para trás, brincos prateados pequenos',
-        hair: 'tranças longas presas para trás',
-        wardrobe: 'jaqueta verde-petróleo sobre camiseta preta',
-        personality: 'inteligente, racional, direta', voice: 'pf_dora', color: '#1f7a6d' },
-    ],
-  },
-  {
-    ico: '😂', name: 'Meme de signo', desc: 'Comédia 2D curta e compartilhável',
-    title: 'Nunca desafie um ariano',
-    idea: 'Comédia pesada em cenas curtas: o ariano briga com o despertador, sai pra comprar pão e volta de moto, e se o trem atrasa ele funda a própria ferrovia. O espírito de fogo no ombro só assiste — até o ariano pedir desculpa, aí ele desmaia.',
-    style: 'animacao_2d', aspect: '9:16', durationIdx: 0,
-    characters: [
-      { name: 'Caio', role: 'protagonista', age_visual: '23 anos',
-        appearance: 'pele clara, cabelo castanho escuro ondulado bagunçado, barba leve, argolas pequenas',
-        hair: 'castanho escuro ondulado', wardrobe: 'moletom bordô com zíper, colar de crânio de carneiro',
-        personality: 'impulsivo, exagerado, coração quente', voice: 'pm_alex', color: '#b03050' },
-      { name: 'Brasa', role: 'espírito de fogo', age_visual: 'espírito, ~20 cm',
-        appearance: 'chama 3D com chifres curvos de carneiro no ombro esquerdo de Caio, olhos grandes e expressivos',
-        hair: 'chamas', wardrobe: '—', personality: 'sarcástico, comentarista da confusão',
-        voice: 'pm_santa', color: '#ff7a30' },
-    ],
-  },
   {
     ico: '🌌', name: 'Documentário espacial', desc: 'Narração e imagens do cosmos',
     title: 'Amanhã à noite o céu explode',
     idea: 'Documentário narrado sobre a chuva de meteoros mais forte do ano: por que ela acontece, como assistir sem telescópio, e as descobertas da semana — candidatas a primeiras luas fora do Sistema Solar vistas pelo James Webb, a química da vida no asteroide Bennu e um padrão de 3,5 bilhões de anos nas rochas da Lua.',
     style: 'documentario', aspect: '16:9', durationIdx: 2,
-    characters: [],
   },
   {
-    ico: '📺', name: 'Série / novela', desc: 'Episódio com gancho no final',
-    title: 'Minha série — Episódio 1',
-    idea: 'Primeiro episódio de uma série: apresente o protagonista, o mundo dele e um mistério que só se resolve no próximo episódio. Termine com um gancho forte.',
-    style: 'serie', aspect: '16:9', durationIdx: 1,
-    characters: [
-      { name: '', role: 'protagonista', age_visual: '', appearance: '', hair: '',
-        wardrobe: '', personality: '', voice: 'narrador_ptbr', color: '#ffaa3c' },
-    ],
+    ico: '🌊', name: 'Mistério do oceano', desc: 'Curiosidade narrada do fundo do mar',
+    title: 'O som que ninguém explicou no fundo do oceano',
+    idea: 'Documentário narrado sobre os sons misteriosos gravados no fundo do oceano: o que os microfones captaram, por que baleias e vulcões submarinos não explicam tudo, e o que a ciência sabe hoje sobre a vida na escuridão total.',
+    style: 'documentario', aspect: '16:9', durationIdx: 1,
+  },
+  {
+    ico: '🤔', name: 'E se...?', desc: 'Hipótese narrada estilo Beyond Curious',
+    title: 'E se o Sol desaparecesse agora?',
+    idea: 'Vídeo narrado de curiosidade: se o Sol sumisse neste instante, você não saberia por 8 minutos e 20 segundos. O que acontece com a luz, com a gravidade, com a Terra e com a vida semana a semana.',
+    style: 'documentario', aspect: '9:16', durationIdx: 0,
+  },
+  {
+    ico: '🔬', name: 'Educativo', desc: 'Explicação clara passo a passo',
+    title: 'Como funciona uma estrela cadente',
+    idea: 'Vídeo educativo narrado explicando passo a passo o que é uma estrela cadente: poeira de cometa, entrada na atmosfera, por que ela brilha e por que quase nunca chega ao chão.',
+    style: 'educativo', aspect: '16:9', durationIdx: 1,
   },
 ];
 
@@ -283,8 +247,6 @@ function applyPreset(p) {
   selectAspect(p.aspect);
   $('durationRange').value = p.durationIdx;
   updateDuration();
-  $('charactersList').replaceChildren();
-  for (const c of p.characters) addCharacter(c);
   toast('Preset "' + p.name + '" aplicado. Ajuste o que quiser e gere.', 'success');
   $('createForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -378,93 +340,6 @@ function updateEngineHint() {
 }
 $('engine').addEventListener('change', updateEngineHint);
 
-/* ---------- personagens dinâmicos ---------- */
-let charSeq = 0;
-function charField(labelText, key, value, placeholder) {
-  const wrap = el('div', 'field');
-  const id = 'char-' + (++charSeq) + '-' + key;
-  const label = el('label', null, labelText);
-  label.htmlFor = id;
-  const input = el('input');
-  input.id = id;
-  input.dataset.key = key;
-  input.value = value || '';
-  if (placeholder) input.placeholder = placeholder;
-  wrap.append(label, input);
-  return wrap;
-}
-function addCharacter(data = {}) {
-  const card = el('div', 'char-card');
-  const head = el('div', 'char-head');
-  const dot = el('span', 'char-dot');
-  dot.style.background = data.color || '#ffaa3c';
-  const namePreview = el('strong', null, data.name || 'Novo personagem');
-  const remove = el('button', 'btn ghost small-btn', 'Remover');
-  remove.type = 'button';
-  remove.onclick = () => card.remove();
-  head.append(dot, namePreview, remove);
-
-  const grid = el('div', 'char-grid');
-  grid.append(
-    charField('Nome', 'name', data.name, 'Caio'),
-    charField('Papel', 'role', data.role, 'protagonista'),
-    charField('Idade visual', 'age_visual', data.age_visual, '23 anos'),
-    charField('Aparência', 'appearance', data.appearance, 'pele, traços, marcas…'),
-    charField('Cabelo', 'hair', data.hair, 'castanho ondulado bagunçado'),
-    charField('Figurino fixo', 'wardrobe', data.wardrobe, 'moletom bordô, colar…'),
-    charField('Personalidade', 'personality', data.personality, 'impulsivo, leal…'),
-  );
-  const voiceWrap = el('div', 'field');
-  const voiceId = 'char-' + (++charSeq) + '-voice';
-  const voiceLabel = el('label', null, 'Voz');
-  voiceLabel.htmlFor = voiceId;
-  const voice = el('select');
-  voice.id = voiceId;
-  voice.dataset.key = 'voice';
-  for (const [v, label] of VOICES) {
-    const opt = el('option', null, label);
-    opt.value = v;
-    voice.appendChild(opt);
-  }
-  voice.value = VOICES.some(v => v[0] === data.voice) ? data.voice : 'narrador_ptbr';
-  voiceWrap.append(voiceLabel, voice);
-
-  const colorWrap = el('div', 'field');
-  const colorId = 'char-' + (++charSeq) + '-color';
-  const colorLabel = el('label', null, 'Cor de identidade');
-  colorLabel.htmlFor = colorId;
-  const color = el('input');
-  color.type = 'color';
-  color.id = colorId;
-  color.dataset.key = 'color';
-  color.value = /^#[0-9a-f]{6}$/i.test(data.color || '') ? data.color : '#ffaa3c';
-  color.addEventListener('input', () => { dot.style.background = color.value; });
-  colorWrap.append(colorLabel, color);
-  grid.append(voiceWrap, colorWrap);
-
-  const nameInput = grid.querySelector('[data-key="name"]');
-  nameInput.addEventListener('input', () => {
-    namePreview.textContent = nameInput.value.trim() || 'Novo personagem';
-  });
-
-  card.append(head, grid);
-  $('charactersList').appendChild(card);
-  return card;
-}
-$('addCharBtn').onclick = () => {
-  const card = addCharacter();
-  card.querySelector('[data-key="name"]').focus();
-};
-function collectCharacters() {
-  const out = [];
-  document.querySelectorAll('#charactersList .char-card').forEach(card => {
-    const c = {};
-    card.querySelectorAll('[data-key]').forEach(input => { c[input.dataset.key] = input.value.trim(); });
-    if (c.name) out.push(c);
-  });
-  return out;
-}
-
 /* ---------- criar produção ---------- */
 $('createForm').onsubmit = async e => {
   e.preventDefault();
@@ -483,16 +358,6 @@ $('createForm').onsubmit = async e => {
       method: 'POST',
       body: JSON.stringify({ title, idea, style: selectedStyle, aspect: selectedAspect }),
     });
-    for (const c of collectCharacters()) {
-      await api('/api/projects/' + project.id + '/characters', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: c.name, role: c.role || 'personagem', age_visual: c.age_visual,
-          appearance: c.appearance, hair: c.hair, wardrobe: c.wardrobe,
-          personality: c.personality, voice: c.voice || 'narrador_ptbr', color: c.color,
-        }),
-      });
-    }
     const prod = await api('/api/projects/' + project.id + '/productions', {
       method: 'POST',
       body: JSON.stringify({
@@ -670,8 +535,7 @@ async function refreshDetail() {
     body.appendChild(el('strong', null, (s.idx + 1) + '. ' + (s.title || 'Cena')));
     const meta = el('div');
     meta.appendChild(el('span', 'badge ' + s.status, statusLabel(s.status)));
-    meta.appendChild(el('span', 'muted', ' ' + s.duration_seconds + 's' +
-      (s.character_names && s.character_names.length ? ' · ' + s.character_names.join(', ') : '')));
+    meta.appendChild(el('span', 'muted', ' ' + s.duration_seconds + 's'));
     body.appendChild(meta);
     if (s.location) body.appendChild(el('div', 'loc', s.location));
     if (s.dialogue) body.appendChild(el('p', 'dialogue', '“' + s.dialogue + '”'));
@@ -1024,12 +888,6 @@ buildStockChips();
 updateDuration();
 updateEngineHint();
 updateCostEstimate();
-addCharacter({
-  name: 'Caio', role: 'protagonista', age_visual: '23 anos',
-  appearance: 'pele clara, cabelo castanho escuro ondulado bagunçado, barba leve, argolas pequenas',
-  hair: 'castanho escuro ondulado', wardrobe: 'moletom bordô com zíper, colar de crânio de carneiro',
-  personality: 'impulsivo, leal, coração quente', voice: 'pm_alex', color: '#b03050',
-});
 setAuthMode('login');
 showApp();
 
@@ -1129,7 +987,7 @@ function renderScreenTexts() {
   });
   if (!screenTexts.length) {
     list.appendChild(el('p', 'muted small',
-      'Nenhum texto livre. Adicione título, nome de personagem ou CTA com tempo de entrada e saída.'));
+      'Nenhum texto livre. Adicione título, número forte ou CTA com tempo de entrada e saída.'));
   }
 }
 

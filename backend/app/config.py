@@ -56,6 +56,18 @@ try:
 except ValueError:
     VOICE_HUMANIZE = 0.0
 STOCK_BACKGROUND = os.getenv("BEYOND_STOCK_BG", "") == "1"
+# Decisão do Teilon (14 dez 2026): o estúdio é SÓ VÍDEO NARRADO
+# (documentário/narração). O sistema de personagem (ficha, continuidade,
+# protagonista, referência/LoRA) saiu do caminho principal e fica atrás
+# desta flag legada, DESLIGADA por padrão. BEYOND_CHARACTERS=1 reativa o
+# comportamento antigo; dados de personagem já salvos NÃO são apagados,
+# só ignorados fora do caminho. Fogo no Peito/Espírito do Signo são
+# projetos externos, não função do estúdio.
+CHARACTERS_ENABLED = os.getenv("BEYOND_CHARACTERS", "") == "1"
+
+def characters_enabled() -> bool:
+    """Flag legada de personagem (padrão: desligada = só narração)."""
+    return CHARACTERS_ENABLED or os.getenv("BEYOND_CHARACTERS", "") == "1"
 FFMPEG = os.getenv("FFMPEG", "ffmpeg")
 FFPROBE = os.getenv("FFPROBE", "ffprobe")
 SECRET = os.getenv("BEYOND_SECRET", "dev-secret-change-me")

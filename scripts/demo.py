@@ -1,5 +1,5 @@
-"""Demo ponta a ponta via API: sobe o backend, cria conta/projeto/personagem
-e gera um vídeo de teste de 30 s. Uso: .venv/bin/python scripts/demo.py"""
+"""Demo ponta a ponta via API: sobe o backend, cria conta/projeto e gera
+um vídeo NARRADO de teste de 30 s (sem personagem). Uso: .venv/bin/python scripts/demo.py"""
 import subprocess, sys, time
 from pathlib import Path
 import httpx
@@ -25,18 +25,12 @@ def main():
             "email": email, "password": "demo1234", "name": "Demo"}).json()
         h = {"Authorization": "Bearer " + auth["token"]}
         project = httpx.post(BASE + "/api/projects", headers=h, json={
-            "title": "Fogo no Peito — piloto",
-            "idea": "Caio, um ariano, recebe uma mensagem misteriosa sobre Brasa, "
-                    "o espírito de fogo que vive no ombro dele",
-            "style": "serie", "aspect": "9:16"}).json()
-        httpx.post(f"{BASE}/api/projects/{project['id']}/characters", headers=h, json={
-            "name": "Caio", "age_visual": "23 anos",
-            "appearance": "brasileiro, cabelo cacheado curto, argola na orelha",
-            "wardrobe": "moletom bordô, colar de crânio de carneiro",
-            "personality": "impulsivo e leal", "voice": "masculina_jovem_ptbr"})
+            "title": "Mistérios do oceano profundo",
+            "idea": "Documentário narrado sobre os sons e a vida no fundo do oceano",
+            "style": "documentario", "aspect": "16:9"}).json()
         prod = httpx.post(f"{BASE}/api/projects/{project['id']}/productions", headers=h,
-                          json={"title": "Fogo no Peito — piloto",
-                                "idea": project["idea"], "style": "serie", "aspect": "9:16",
+                          json={"title": project["title"],
+                                "idea": project["idea"], "style": "documentario", "aspect": "16:9",
                                 "duration_minutes": 0.5, "engine": "local_preview"}).json()
         print("Produção:", prod["id"])
         while True:

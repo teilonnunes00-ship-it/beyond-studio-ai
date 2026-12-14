@@ -1094,7 +1094,7 @@ public class StudioActivity extends Activity {
         JSONObject body = new JSONObject();
         body.put("title", "App Android");
         body.put("idea", "Produções criadas pelo app");
-        body.put("style", "cinematografico");
+        body.put("style", "documentario");
         body.put("aspect", "9:16");
         projectId = api.post("/api/projects", body).getString("id");
     }
@@ -1112,7 +1112,7 @@ public class StudioActivity extends Activity {
         scriptIn.setMinLines(2);
         label(root, "Estilo");
         final Spinner styleSp = spinner(root, new String[]{
-                "cinematografico", "documentario", "serie", "meme"});
+                "documentario", "educativo", "cinematografico"});
         label(root, "Formato");
         final Spinner aspectSp = spinner(root, new String[]{"9:16", "16:9", "1:1"});
         label(root, "Duração");
@@ -1134,10 +1134,7 @@ public class StudioActivity extends Activity {
         final EditText openIn = input(root, "Opcional", "");
         label(root, "CTA final (texto na tela)");
         final EditText ctaIn = input(root, "Ex.: Siga para a parte 2", "");
-        label(root, "Personagem (opcional): nome + aparência");
-        final EditText charNameIn = input(root, "Nome (ex.: Caio)", "");
-        final EditText charLookIn = input(root,
-                "Aparência/figurino (ex.: moletom bordô, colar de crânio)", "");
+        // Só vídeo narrado (14 dez 2026): sem campo de personagem.
         final TextView estimateText = text(root, "", 14, MUTED);
 
         async(new AsyncTask() {
@@ -1205,15 +1202,6 @@ public class StudioActivity extends Activity {
                 async(new AsyncTask() {
                     @Override public void run() throws Exception {
                         ensureProject();
-                        String charName = charNameIn.getText().toString().trim();
-                        if (!charName.isEmpty()) {
-                            JSONObject c = new JSONObject();
-                            c.put("name", charName);
-                            c.put("appearance",
-                                    charLookIn.getText().toString().trim());
-                            api.post("/api/projects/" + projectId
-                                    + "/characters", c);
-                        }
                         JSONObject body = new JSONObject();
                         body.put("title", title);
                         body.put("idea", idea);

@@ -53,9 +53,17 @@ def plan(pid):
     existing = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
     if existing and prod.get("bible_json"):
         return prod, existing
-    characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
-                      (prod["project_id"],))
-    if not characters and agents.explicit_character_request(
+    # Só vídeo narrado (14 dez 2026): sem consultar ficha nem criar
+    # protagonista. Personagem só com a flag legada BEYOND_CHARACTERS=1;
+    # fichas antigas ficam salvas no banco, fora do caminho.
+    characters = (db.q("SELECT * FROM characters WHERE project_id=? "
+                       "ORDER BY created_at", (prod["project_id"],))
+                  if config.characters_enabled() else [])
+    if characters and not agents.explicit_character_request(
+            prod["idea"], prod["script"], characters):
+        characters = []
+    if not characters and config.characters_enabled() and \
+            agents.explicit_character_request(
             prod["idea"], prod["script"], characters):
         # Personagem só com pedido explícito (Fogo no Peito, Espírito do
         # Signo...). Documentário/narração segue sem protagonista/ficha.
@@ -82,12 +90,12 @@ def plan(pid):
     db.event(pid, "Continuidade",
              "Identidade, figurino e transições travados na bíblia."
              if characters else
-             "Narração sem personagem: paleta e coerência do tema travadas.")
+             "Vídeo narrado: paleta e coerência visual do tema travadas.")
     scenes = agents.produtor_visual(scenes, characters, art)
     db.event(pid, "Produtor Visual",
              "Prompts com ficha de personagem e seeds fixos gerados."
              if characters else
-             "Prompts de narração sem personagem, visual do conteúdo.")
+             "Prompts do tema narrado, sem personagem, visual do conteúdo.")
     audio_plan = agents.diretor_de_audio(scenes, characters)
     db.event(pid, "Diretor de Áudio", f"Vozes: {audio_plan['voices']}. {audio_plan['tts']}")
     bible = agents.build_bible(prod["idea"], prod["style"], prod["aspect"],
@@ -122,8 +130,9 @@ def run_production(pid):
     _bible = db.loads(prod.get("bible_json"), {}) or {}
     cinematic.apply_transition_director(
         scenes, cinematic.normalize_options(_bible.get("cinematic")))
-    characters = db.q("SELECT * FROM characters WHERE project_id=? ORDER BY created_at",
-                      (prod["project_id"],))
+    characters = (db.q("SELECT * FROM characters WHERE project_id=? "
+                       "ORDER BY created_at", (prod["project_id"],))
+                  if config.characters_enabled() else [])
     if prod["engine"] == "auto":
         engine = None
         for name in VIDEO_FALLBACK_CHAIN:

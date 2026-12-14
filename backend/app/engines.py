@@ -386,7 +386,9 @@ def make_keyframe(scene, characters, aspect, out_path: Path, burn_caption=True):
     if not stock_used:
         horizon = _draw_environment(d, w, h, scene, top, bottom, accent, rng)
 
-    chars = characters or []  # narração/documentário: nenhum personagem desenhado
+    # Só vídeo narrado: previz nunca desenha boneco/personagem.
+    # _draw_human/_draw_flame ficam só p/ a flag legada BEYOND_CHARACTERS=1.
+    chars = (characters or []) if config.characters_enabled() else []
     humans = [c for c in chars if not _is_flame(c)][:3]
     flames = [c for c in chars if _is_flame(c)][:2]
     ground = h * 0.815
@@ -754,13 +756,14 @@ class ComfyUIEngine:
         return node
 
     def _keyframe_for(self, worker, scene, characters, aspect, preset, workdir):
-        """Imagem inicial da cena: referência do personagem ou keyframe FLUX.
+        """Imagem inicial da cena: keyframe FLUX do tema narrado
+        (referência de personagem só com a flag legada ligada).
 
         Retorna (nome_no_servidor, caminho_local) ou (None, None) p/ cair
         no text-to-video. Nunca inventa: sem referência e sem workflow
         FLUX, o caminho atual T2V segue intacto.
         """
-        for c in characters or []:
+        for c in (characters or []) if config.characters_enabled() else []:
             ref = (c.get("reference_image") or "").strip()
             if ref and Path(ref).exists():
                 return worker.upload_image(ref), ref
