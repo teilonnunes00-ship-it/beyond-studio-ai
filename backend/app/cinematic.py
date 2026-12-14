@@ -610,12 +610,13 @@ def overlay_events(scenes, options=None, synced_timings=None,
         label = opts["counter_label"]
         for i, milestone in enumerate(milestones):
             start = milestone["at_seconds"]
-            end = (milestones[i + 1]["at_seconds"]
-                   if i + 1 < len(milestones) else total)
+            # Contador aparece só no marco (avanço no universo), no topo,
+            # e some com fade — nunca fixo perto da legenda (Teilon 14 dez).
+            end = min(total, start + 4.5)
             if end <= start:
                 continue
             events.append((start, end, "Contador",
-                           "{\\fad(250,250)\\pos(48,36)}"
+                           "{\\fad(350,700)\\pos(48,36)}"
                            + _escape(label)))
             prev = milestones[i - 1]["light_seconds"] if i else \
                 max(0.1, milestone["light_seconds"] / 10)
@@ -632,7 +633,7 @@ def overlay_events(scenes, options=None, synced_timings=None,
                 if seg_end <= seg_start:
                     continue
                 events.append((seg_start, seg_end, "ContadorValor",
-                               "{\\pos(48,74)}" +
+                               "{\\fad(350,700)\\pos(48,74)}" +
                                _escape(format_light_time(value))))
     if opts["highlights"]:
         # Diretor alterna contador/destaque/respiro sem poluir a tela:
