@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
+from . import agents, auth, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -138,8 +138,9 @@ def visual_capabilities(user=Depends(guarded_user)):
             "rule": ("planejar primeiro, pesquisar nos bancos, gerar só o "
                      "necessário, edição humana em todas as etapas"),
             "material_types": list(visual_ai.MATERIAL_TYPES),
-            "banks": ["NASA", "Pixabay", "Wikimedia Commons", "Openverse",
-                      "Internet Archive"],
+            "banks": ["Drive do Teilon (Banco de imagens, primeiro, "
+                      "com filtro rígido de formato)", "NASA", "Pixabay",
+                      "Wikimedia Commons", "Openverse", "Internet Archive"],
             "available": ["planejamento visual por cena",
                           "busca e pontuação de candidatos nos bancos",
                           "registro de origem/licença/autor",
@@ -148,6 +149,27 @@ def visual_capabilities(user=Depends(guarded_user)):
                         "edição por texto / image-to-image",
                         "inpainting/outpainting",
                         "geração FLUX em lote do plano aprovado"]}
+
+# ---- BANCO DRIVE DO TEILON (pasta "Banco de imagens", fonte oficial) ----
+@app.get("/api/drive-bank/status")
+def drive_bank_status(user=Depends(auth.current_user)):
+    """Estado real da conexão com o Drive + tamanho do catálogo.
+    Sem conexão, devolve a URL de conexão (passo do Teilon)."""
+    return drive_bank.status()
+
+@app.post("/api/drive-bank/sync")
+def drive_bank_sync(user=Depends(auth.current_user)):
+    """Relista a pasta do Drive (ela cresce com o tempo) e atualiza o
+    catálogo de metadados. Não baixa imagens."""
+    result = drive_bank.sync(force=True)
+    items = result.pop("items", [])
+    from collections import Counter
+    return {**result, "catalog_items": len(items),
+            "aspects": dict(Counter(i.get("aspect") or "?" for i in items))}
+
+@app.get("/api/drive-bank/capabilities")
+def drive_bank_capabilities(user=Depends(guarded_user)):
+    return drive_bank.capabilities()
 
 # ---- AGENTE DE ORQUESTRA (trilha no clima do conteúdo + voz humanizada) ----
 class OrchestraPlanIn(BaseModel):

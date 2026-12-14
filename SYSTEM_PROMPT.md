@@ -43,8 +43,12 @@ necessário, edição humana em todas as etapas.
 1. Planejamento: analisar roteiro/narração, dividir em cenas e definir
    por cena o tipo de material (foto real, vídeo de arquivo, imagem IA,
    ilustração, CGI/animação, composição), duração, enquadramento e movimento.
-2. Bancos primeiro: NASA, Pixabay, Wikimedia, Openverse, Internet
-   Archive. Material real adequado vence geração; verificar licença e
+2. Bancos primeiro: PRIMEIRO a pasta "Banco de imagens" do Drive do
+   Teilon (banco oficial, docs/DRIVE_BANK.md), depois NASA, Pixabay,
+   Wikimedia, Openverse, Internet Archive. Filtro de formato rígido no
+   Drive: imagem 16:9 só em vídeo 16:9, 9:16 só em 9:16 (quadrada
+   grande serve em todos); sem formato certo, cai p/ externo/IA com o
+   motivo registrado. A pasta cresce e o catálogo sincroniza sozinho. Material real adequado vence geração; verificar licença e
    registrar origem/autor/atribuição de cada material.
 3. IA só no que falta: FLUX/modelos abertos via ComfyUI, estilo padrão
    documentário cinematográfico Beyond Curious.

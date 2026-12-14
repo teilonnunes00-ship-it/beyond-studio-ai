@@ -53,8 +53,10 @@ pesquisar nos bancos, gerar só o necessário, edição humana sempre.
 - Planejamento: roteiro/narração → cenas com tipo de material (foto
   real, vídeo de arquivo, imagem IA, ilustração, CGI/animação,
   composição), duração, enquadramento e movimento.
-- Bancos primeiro (NASA, Pixabay, Wikimedia, Openverse, Internet
-  Archive): candidato pontuado por relevância/licença/resolução/fonte;
+- Bancos primeiro: pasta "Banco de imagens" do Drive do Teilon é a
+  fonte oficial (docs/DRIVE_BANK.md, sincroniza sozinha conforme a
+  pasta cresce, filtro rígido de formato: 16:9 só em 16:9, 9:16 só em
+  9:16), depois NASA, Pixabay, Wikimedia, Openverse, Internet Archive: candidato pontuado por relevância/licença/resolução/fonte;
   origem/autor/licença registrados; IA não substitui material real bom.
 - Geração só do que falta: FLUX/ComfyUI, estilo documentário
   cinematográfico Beyond Curious, prompt pronto por cena.

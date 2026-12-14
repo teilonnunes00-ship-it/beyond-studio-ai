@@ -214,7 +214,7 @@ def _license_ok(license_name: str) -> bool:
         return False
     return any(k in lic for k in (
         "dominio publico", "public domain", "cc0", "cc by", "cc-by",
-        "pixabay", "pexels", "nasa"))
+        "pixabay", "pexels", "nasa", "propria", "drive do teilon"))
 
 
 def score_candidate(candidate: dict, terms: str, material_type: str,
@@ -229,7 +229,9 @@ def score_candidate(candidate: dict, terms: str, material_type: str,
     score = 0.55 * relevance + 0.20  # licença válida já é pré-requisito
     source = candidate.get("source", "")
     narration_words = set(re.findall(r"[a-z0-9]+", _norm(narration)))
-    if source == "NASA" and narration_words & _SPACE_WORDS:
+    if candidate.get("drive_bank"):
+        score += 0.25  # banco oficial do Teilon vem primeiro
+    elif source == "NASA" and narration_words & _SPACE_WORDS:
         score += 0.15
     elif source in ("Pixabay", "Pexels", "Wikimedia Commons"):
         score += 0.05
@@ -268,6 +270,9 @@ def _attribution(candidate: dict, score: float) -> dict:
         "width": candidate.get("width"),
         "height": candidate.get("height"),
         "duration": candidate.get("duration"),
+        "drive_file_id": candidate.get("drive_file_id", ""),
+        "drive_bank": bool(candidate.get("drive_bank")),
+        "aspect": candidate.get("aspect", ""),
         "score": score,
         "attribution": (f"{candidate.get('title', 'Material')} — "
                         f"{candidate.get('creator') or candidate.get('source', '')} "
@@ -279,7 +284,8 @@ def _attribution(candidate: dict, score: float) -> dict:
 def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                  style: str = "", target_seconds: float = 0,
                  search_banks: bool = True, candidates_per_scene: int = 6,
-                 search_fn=None) -> dict:
+                 search_fn=None, use_drive_bank: bool = True,
+                 drive_search_fn=None) -> dict:
     """Plano visual completo: cena a cena, banco vs IA, com atribuições.
 
     ``search_fn(media, query, limit)`` é injetável para testes; por padrão
@@ -334,6 +340,45 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
             counts["buscar_banco"] += 1
         else:
             media = "video" if material_type == "video_arquivo" else "image"
+            # 1) Banco oficial do Teilon (Drive), com filtro rígido de
+            # formato: 16:9 nunca entra em vídeo vertical (e vice-versa).
+            drive_ranked, drive_note = [], ""
+            if use_drive_bank and media == "image":
+                try:
+                    if drive_search_fn is None:
+                        from . import drive_bank
+                        drive_search_fn = drive_bank.search_candidates
+                    found_drive = drive_search_fn(
+                        terms, aspect, limit=max(1, candidates_per_scene))
+                    drive_results = found_drive.get("results", [])
+                    scene["drive_bank"] = {
+                        "catalog_items": found_drive.get("catalog_items", 0),
+                        "rejected_format": found_drive.get("rejected_format", 0),
+                        "sync_error": found_drive.get("sync_error")}
+                    if found_drive.get("rejected_format"):
+                        drive_note = (
+                            f"{found_drive['rejected_format']} imagem(ns) do "
+                            f"Drive recusada(s) pelo formato (não combina "
+                            f"com vídeo {aspect})")
+                    drive_ranked = sorted(
+                        (_attribution(c, score_candidate(
+                            c, terms, material_type, narration))
+                         for c in drive_results),
+                        key=lambda item: -item["score"])
+                    drive_ranked = [i for i in drive_ranked if i["score"] > 0]
+                except Exception as e:  # Drive fora não derruba o plano
+                    scene["drive_bank"] = {"error": str(e)[:160]}
+            if drive_ranked and drive_ranked[0]["score"] >= BANK_MIN_SCORE:
+                scene["decision"] = "banco"
+                scene["chosen"] = drive_ranked[0]
+                scene["alternatives"] = drive_ranked[1:4]
+                scene["decision_reason"] += "; material do banco do Drive do Teilon"
+                attributions.append({"scene_index": idx, **drive_ranked[0]})
+                counts["banco"] += 1
+                scenes.append(scene)
+                continue
+            if drive_note:
+                scene["decision_reason"] += "; " + drive_note
             try:
                 found = search_fn(media, terms,
                                   limit=max(1, candidates_per_scene))
