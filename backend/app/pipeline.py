@@ -238,7 +238,6 @@ def assemble(pid, prod):
         else:
             scene_audio = dict(s)
             scene_audio["voice"] = "en_us_michael" if english else "narrador_ptbr"
-            scene_audio["music_mood"] = "contemplativo"
             audio, _voice = make_audio(
                 scene_audio, dur, workdir / f"scene_{s['idx']:03d}_audio.wav")
             cmd += ["-i", str(audio), "-vf", vf, "-map", "0:v", "-map", "1:a",

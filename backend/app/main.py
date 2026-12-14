@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import agents, auth, config, db, editor, gpu_control, pipeline, runpod_client, stock, subtitles, visual_ai
+from . import agents, auth, config, db, editor, gpu_control, orchestra, pipeline, runpod_client, stock, subtitles, visual_ai, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -148,6 +148,44 @@ def visual_capabilities(user=Depends(guarded_user)):
                         "edição por texto / image-to-image",
                         "inpainting/outpainting",
                         "geração FLUX em lote do plano aprovado"]}
+
+# ---- AGENTE DE ORQUESTRA (trilha no clima do conteúdo + voz humanizada) ----
+class OrchestraPlanIn(BaseModel):
+    script: str = Field(min_length=1)
+    scenes: list = []
+    duration_seconds: float = Field(default=60, ge=1, le=1800)
+    search_banks: bool = True
+    humanize_amount: float = Field(default=0.10, ge=0, le=0.30)
+
+@app.post("/api/orchestra/plan")
+def orchestra_plan(data: OrchestraPlanIn, user=Depends(auth.current_user)):
+    """Plano musical: clima/arco do roteiro, trilha de banco livre
+    adequada ou composição própria (incompatível é rejeitada, ex.:
+    música animada num terror), mixagem com ducking e parâmetros da
+    humanização da voz. Não renderiza áudio nem liga GPU."""
+    return orchestra.plan_orchestra(
+        data.script, scenes=data.scenes,
+        duration_seconds=data.duration_seconds,
+        search_banks=data.search_banks,
+        humanize_amount=data.humanize_amount)
+
+@app.get("/api/orchestra/capabilities")
+def orchestra_capabilities(user=Depends(guarded_user)):
+    """O que o Agente de Orquestra já faz e o que é roadmap (sem fingir)."""
+    return {"module": "AGENTE DE ORQUESTRA",
+            "rule": "a música encaixa no conteúdo; clima incompatível é rejeitado",
+            "moods": {m: spec["label"] for m, spec in orchestra.MOODS.items()},
+            "available": ["análise de clima do roteiro/cenas com arco",
+                          "trilha de banco livre pontuada por clima/licença",
+                          "composição procedural livre por clima (sem GPU)",
+                          "mixagem com ducking automático sob a narração",
+                          "registro de origem/licença da trilha",
+                          "voz ~10% mais humana (pitch/ritmo, pausas, "
+                          "presença, compressão, sala sutil)"],
+            "voice_humanize": voice_humanize.params(config.VOICE_HUMANIZE),
+            "roadmap": ["ACE-Step / música gerada por modelo na GPU",
+                        "clonagem de voz (Chatterbox/Qwen3-TTS)",
+                        "sincronia de clímax musical com cortes da timeline"]}
 
 # ---- usuários ----
 @app.post("/api/auth/register")

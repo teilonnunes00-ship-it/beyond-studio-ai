@@ -38,11 +38,13 @@ personagem) · Produtor Visual · Diretor de Áudio · Editor · QC.
 - Vídeo: Wan 2.2 TI2V-5B/A14B (Apache-2.0); fallback LTX → CogVideoX
   → SkyReels → Hunyuan → previz/bancos
 - Keyframes/consistência: FLUX.1-schnell (Apache-2.0) → image-to-video
-- Voz: Kokoro-82M (pt-BR e en-US); clonagem futura Chatterbox/Qwen3-TTS
+- Voz: Kokoro-82M (pt-BR e en-US) + humanização leve (~10%:
+  pitch/ritmo por frase, pausas, presença, compressão, sala);
+  clonagem futura Chatterbox/Qwen3-TTS
 - Legendas: Whisper + 6 presets animados ASS/libass editáveis
   (karaokê, pop zoom, máquina de escrever, cinematográfico, bold viral,
   caixa neon) + textos na tela editáveis sem regenerar
-- Música: bancos CC (Openverse/Freesound); ACE-Step no roadmap
+- Música: Agente de Orquestra (abaixo); ACE-Step no roadmap
 - Upscale/interpolação: Real-ESRGAN / RIFE (roadmap GPU)
 
 ## Beyond Visual AI (diretor visual inteligente)
@@ -62,6 +64,23 @@ pesquisar nos bancos, gerar só o necessário, edição humana sempre.
   para vídeo ou composição.
 - Código: backend/app/visual_ai.py · POST /api/visual/plan ·
   GET /api/visual/capabilities · testes tests/test_visual_ai.py.
+
+## Agente de Orquestra (trilha no clima do conteúdo)
+Regra: música encaixa no vídeo — nunca animada num terror; faixa
+incompatível é rejeitada, não só penalizada (docs/ORCHESTRA.md).
+- Análise de clima do roteiro/cenas: terror/suspense, épico espacial,
+  calmo/natureza, alegre, triste/emocional, misterioso, ação,
+  romântico, documentário neutro; intensidade + arco por cena.
+- Trilha: banco livre (Openverse/Freesound CC) pontuado por
+  clima/tags/licença ou composição procedural original por clima
+  (escala/modo/bpm/timbre), livre de direitos, origem registrada.
+- Mixagem: ducking automático sob a narração, fades, loudness alvo.
+- Voz ~10% mais humana: microvariação pitch/ritmo, pausas naturais,
+  EQ de presença, compressão suave, reverberação de sala sutil.
+- Código: backend/app/orchestra.py + backend/app/voice_humanize.py ·
+  POST /api/orchestra/plan · GET /api/orchestra/capabilities ·
+  testes tests/test_orchestra.py · demos data/orchestra-demo-*.mp3.
+- Limite: síntese procedural, não orquestra real nem ACE-Step (roadmap).
 
 ## Editor
 Timeline com miniaturas, playhead, troca de cena por vídeo de banco

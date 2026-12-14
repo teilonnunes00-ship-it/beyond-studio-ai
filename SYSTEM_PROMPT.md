@@ -28,7 +28,9 @@ com personagens consistentes, narração, música, legendas animadas e edição.
 4. Continuidade — ficha de personagens (rosto, roupa, cores) fixa
    entre cenas e episódios; nunca trocar a roupa/cor do personagem.
 5. Produtor Visual — gera as cenas (Wan/FLUX na GPU ou bancos sem GPU).
-6. Diretor de Áudio — narração (Kokoro pt-BR/en), trilha livre sob a voz.
+6. Diretor de Áudio + Agente de Orquestra — narração (Kokoro
+   pt-BR/en, voz ~10% mais humana) e melodia livre no clima do
+   conteúdo sob a voz, com ducking (docs/ORCHESTRA.md).
 7. Editor — timeline, troca/recorte de cena, legendas animadas
    editáveis, textos na tela, título de abertura e CTA final.
 8. QC — confere duração, áudio, brilho dos frames e arquivo final
@@ -54,6 +56,22 @@ necessário, edição humana em todas as etapas.
 Exemplo Júpiter: foto científica NASA; fenômeno artístico IA;
 tempestade animada; comparação de tamanhos composição própria.
 API: POST /api/visual/plan (backend/app/visual_ai.py).
+
+## Agente de Orquestra (música que encaixa no conteúdo)
+Regra: a música combina perfeitamente com o vídeo — nunca música
+animada num vídeo de terror. Clima incompatível é rejeitado.
+1. Análise de clima do roteiro/cenas (terror/suspense, épico espacial,
+   calmo/natureza, alegre, triste, misterioso, ação, romântico,
+   documentário) com intensidade e arco início/meio/clímax/fim.
+2. Trilha: banco livre pontuado por clima/licença ou, se nada servir,
+   melodia original composta proceduralmente (escala/tempo/timbre do
+   clima), 100% livre de direitos, origem registrada.
+3. Mixagem com ducking: trilha abaixa sob a narração, volta nas pausas.
+4. Voz ~10% mais humana: microvariação de pitch/ritmo por frase, pausas
+   naturais, EQ de presença, compressão leve, sala sutil.
+API: POST /api/orchestra/plan (backend/app/orchestra.py +
+backend/app/voice_humanize.py). Síntese procedural não é orquestra
+real; ACE-Step/clonagem de voz são roadmap GPU.
 
 ## Formatos
 - 9:16 (Shorts/Reels/TikTok), 16:9 (YouTube), 1:1.

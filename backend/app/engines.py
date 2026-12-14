@@ -478,8 +478,34 @@ def _run(cmd):
         raise RuntimeError(f"FFmpeg falhou: {r.stderr[-800:]}")
     return r
 
+def _tts_voice(scene, duration, out_path):
+    """Narração via TTS_COMMAND + humanização leve da voz (padrão 10%,
+    BEYOND_VOICE_HUMANIZE=0 desliga). None se sem TTS/falha."""
+    text = (scene.get("dialogue") or scene.get("narration") or "").strip()
+    if not (config.TTS_COMMAND and text):
+        return None
+    txt = out_path.with_suffix(".txt")
+    txt.write_text(text, encoding="utf-8")
+    narration = out_path.with_name(out_path.stem + "_voice.wav")
+    cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
+                                    voice=scene.get("voice", "narrador_ptbr"),
+                                    duration=duration)
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or not narration.exists():
+        return None  # degrada p/ só trilha; QC registra ausência de voz
+    if config.VOICE_HUMANIZE > 0:
+        try:
+            from . import voice_humanize
+            voice_humanize.humanize_file(
+                narration, amount=config.VOICE_HUMANIZE, text=text)
+        except Exception:
+            pass  # humanização é enfeite: nunca derruba a produção
+    return narration
+
 def make_audio(scene, duration, out_path: Path):
-    """Trilha (banco livre se MUSIC_COMMAND, senão cama gerada) + voz TTS."""
+    """Agente de Orquestra: melodia livre no clima da cena (banco livre
+    se BEYOND_ORCHESTRA_BANKS=1, senão composição própria) + voz
+    humanizada com ducking. MUSIC_COMMAND legado continua valendo."""
     if config.MUSIC_COMMAND:
         music = out_path.with_name(out_path.stem + "_music.wav")
         cmd = config.MUSIC_COMMAND.format(mood=scene.get("music_mood", "contemplativo"),
@@ -487,22 +513,27 @@ def make_audio(scene, duration, out_path: Path):
         r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=180)
         if r.returncode == 0 and music.exists():
             return _mix_voice(scene, duration, out_path, music)
-    return _chord_bed(scene, duration, out_path)
+    narration = _tts_voice(scene, duration, out_path)
+    try:
+        from . import orchestra
+        orchestra.render_scene_audio(
+            scene, duration, out_path, voice_path=narration,
+            seed=int(scene.get("seed") or 42),
+            search_banks=config.ORCHESTRA_BANKS)
+        return out_path, bool(narration)
+    except Exception:
+        return _chord_bed(scene, duration, out_path, narration=narration)
 
 def _mix_voice(scene, duration, out_path, music_path):
-    text = (scene.get("dialogue") or scene.get("narration") or "").strip()
-    narration = None
-    if config.TTS_COMMAND and text:
-        txt = out_path.with_suffix(".txt")
-        txt.write_text(text, encoding="utf-8")
-        narration = out_path.with_name(out_path.stem + "_voice.wav")
-        cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
-                                        voice=scene.get("voice", "narrador_ptbr"),
-                                        duration=duration)
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
-        if r.returncode != 0 or not narration.exists():
-            narration = None
+    narration = _tts_voice(scene, duration, out_path)
     if narration:
+        try:
+            from . import orchestra
+            orchestra.mix_with_ducking(narration, music_path, out_path,
+                                       duration=duration)
+            return out_path, True
+        except Exception:
+            pass
         _run([config.FFMPEG, "-y", "-i", str(music_path), "-i", str(narration),
               "-filter_complex",
               "[1]aresample=44100,apad,atrim=0:%s,volume=1.0[voice];"
@@ -513,25 +544,16 @@ def _mix_voice(scene, duration, out_path, music_path):
           "-ar", "44100", str(out_path)])
     return out_path, False
 
-def _chord_bed(scene, duration, out_path: Path):
+def _chord_bed(scene, duration, out_path: Path, narration=None):
+    """Fallback antigo (cama de acordes) se a orquestra falhar."""
     freqs = MOOD_CHORDS.get(scene.get("music_mood", "contemplativo"), MOOD_CHORDS["contemplativo"])
     inputs, filters = [], []
     for i, f in enumerate(freqs):
         inputs += ["-f", "lavfi", "-i", f"sine=frequency={f}:duration={duration}"]
         filters.append(f"[{i}]volume=0.05,afade=t=in:st=0:d=0.8,"
                        f"afade=t=out:st={max(0, duration-0.8)}:d=0.8[a{i}]")
-    narration = None
-    text = (scene.get("dialogue") or scene.get("narration") or "").strip()
-    if config.TTS_COMMAND and text:
-        txt = out_path.with_suffix(".txt")
-        txt.write_text(text, encoding="utf-8")
-        narration = out_path.with_name(out_path.stem + "_voice.wav")
-        cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
-                                        voice=scene.get("voice", "narrador_ptbr"),
-                                        duration=duration)
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
-        if r.returncode != 0 or not narration.exists():
-            narration = None  # degrada para cama musical; QC registra ausência de voz
+    if narration is None:
+        narration = _tts_voice(scene, duration, out_path)
     if narration:
         inputs += ["-i", str(narration)]
         idx = len(freqs)

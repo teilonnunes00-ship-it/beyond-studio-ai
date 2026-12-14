@@ -223,15 +223,26 @@ def diretor_de_audio(scenes, characters):
     en_hits = len(re.findall(r"\b(the|and|you|earth|sun|minutes|would|with)\b", text))
     pt_hits = len(re.findall(r"\b(o|a|de|que|você|terra|sol|minutos|com)\b", text))
     english = en_hits > pt_hits and en_hits >= 5
-    for i, s in enumerate(scenes):
+    for s in scenes:
         s["voice"] = "en_us_michael" if english else (
             voices.get(s["character_names"][0], "narrador_ptbr")
             if s["character_names"] else "narrador_ptbr")
-        s["music_mood"] = ["contemplativo", "tenso", "esperançoso", "melancólico"][i % 4]
-    return {"voices": voices, "music": "trilha ambiente gerada localmente (MVP); "
-            "substituível por MusicGen/ACE-Step no worker GPU",
-            "tts": "Kokoro-82M (Apache-2.0, pt-BR) via TTS_COMMAND; sem ele, "
-                   "o MVP usa cama musical + legendas"}
+    # Agente de Orquestra: clima pelo conteúdo (nunca alegre num terror),
+    # com arco por cena — substitui o rodízio fixo de climas.
+    from . import orchestra
+    analysis = orchestra.classify_mood(text, scenes)
+    for entry in analysis["arc"]:
+        scenes[entry["scene"]]["music_mood"] = entry["mood"]
+        scenes[entry["scene"]]["music_intensity"] = entry["intensity"]
+    return {"voices": voices,
+            "music": f"Agente de Orquestra: clima {analysis['label']} "
+                     f"(intensidade {analysis['intensity']}); melodia livre "
+                     "de banco ou composição própria, com ducking sob a voz",
+            "orchestra": {"mood": analysis["mood"],
+                          "intensity": analysis["intensity"],
+                          "matched": analysis["matched"]},
+            "tts": "Kokoro-82M (Apache-2.0, pt-BR) via TTS_COMMAND + "
+                   "humanização leve da voz; sem TTS, só trilha + legendas"}
 
 # 7. Editor e 8. QC vivem em pipeline.py (montagem FFmpeg + ffprobe) --------
 def build_bible(idea, style, aspect, duration_seconds, characters, origin):
