@@ -7,7 +7,7 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import agents, caption_sync, cinematic, config, db, subtitles
+from . import agents, caption_sync, cinematic, config, db, effects, subtitles
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -247,6 +247,9 @@ def assemble(pid, prod):
     bible = db.loads(prod.get("bible_json"), {}) or {}
     cine_opts = cinematic.normalize_options(bible.get("cinematic"))
     trans_plan = cinematic.transition_plan(scenes, cine_opts)
+    # Diretor de efeitos: preset+intensidade por clima da cena
+    # (effects.py; bible_json.effects / BEYOND_EFFECTS=0 controlam).
+    fx_plan = effects.plan_effects(scenes, bible.get("effects"))
     kind_in = {0: "none"}
     kind_out = {}
     for item in trans_plan:
@@ -271,7 +274,8 @@ def assemble(pid, prod):
         # Transição assada nas pontas + UMA grade p/ o vídeo todo.
         graph = cinematic.video_filtergraph(
             width, height, dur, kind_in.get(pos, "none"),
-            kind_out.get(pos, "none"), cine_opts, apply_grade=True)
+            kind_out.get(pos, "none"), cine_opts, apply_grade=True,
+            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]))
         graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
         cmd = [config.FFMPEG, "-y", "-i", str(src)]
         if has_audio:

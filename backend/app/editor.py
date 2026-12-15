@@ -22,7 +22,7 @@ Comportamento de sincronia quando a duração muda:
 """
 import hashlib, json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-from . import caption_sync, cinematic, config, db, pipeline, stock, subtitles
+from . import caption_sync, cinematic, config, db, effects, pipeline, stock, subtitles
 from .engines import SIZES, make_audio
 
 _executor_lock = threading.Lock()
@@ -256,7 +256,7 @@ def _encode_args():
 
 
 def _render_scene_segment(pid, scene, prod, kind_in, kind_out, cine_opts,
-                          english, workdir):
+                          english, workdir, effect=None):
     """Segmento normalizado da cena (resolução alvo, encode uniforme),
     do cache quando nada mudou. Devolve (path, hit, segundos, assinatura).
 
@@ -275,7 +275,7 @@ def _render_scene_segment(pid, scene, prod, kind_in, kind_out, cine_opts,
     factor = max(0.25, dur / max(0.1, clip_dur))
     graph = cinematic.video_filtergraph(width, height, dur, kind_in,
                                         kind_out, cine_opts,
-                                        apply_grade=True)
+                                        apply_grade=True, effect=effect)
     graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
     params = {"v": RENDER_VERSION, "source_sha256": _sha256_file(src),
               "source_bytes": src.stat().st_size, "aspect": aspect,
@@ -444,6 +444,7 @@ def assemble_cached(pid, prod):
     bible = db.loads(prod.get("bible_json"), {}) or {}
     cine_opts = cinematic.normalize_options(bible.get("cinematic"))
     trans_plan = cinematic.transition_plan(scenes, cine_opts)
+    fx_plan = effects.plan_effects(scenes, bible.get("effects"))
     kind_in, kind_out = {0: "none"}, {}
     for item in trans_plan:
         kind_in[item["index"]] = item["kind"]
@@ -454,7 +455,8 @@ def assemble_cached(pid, prod):
     for pos, scene in enumerate(scenes):
         segment, hit, seconds, signature = _render_scene_segment(
             pid, scene, prod, kind_in.get(pos, "none"),
-            kind_out.get(pos, "none"), cine_opts, english, workdir)
+            kind_out.get(pos, "none"), cine_opts, english, workdir,
+            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]))
         segments.append(segment)
         signatures.append(signature)
         scene_seconds += seconds

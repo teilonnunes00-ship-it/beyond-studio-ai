@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, runpod_client, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -260,6 +260,13 @@ class OrchestraPlanIn(BaseModel):
     duration_seconds: float = Field(default=60, ge=1, le=1800)
     search_banks: bool = True
     humanize_amount: float = Field(default=0.0, ge=0, le=0.30)
+
+@app.get("/api/effects/capabilities")
+def effects_capabilities(user=Depends(guarded_user)):
+    """Biblioteca de filtros/efeitos (effects.py): presets por
+    categoria, diretor por clima da cena, frei0r como adaptador
+    opcional detectado, Natron/Blender como roadmap."""
+    return effects.capabilities()
 
 @app.get("/api/cinematic/capabilities")
 def cinematic_capabilities(user=Depends(guarded_user)):

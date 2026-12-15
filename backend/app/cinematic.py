@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, effects
 
 SIZES = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (960, 960)}
 FPS = 24
@@ -204,9 +204,9 @@ def is_pale_blue_dot(scene):
 
 TRANSITION_KINDS = ("push_through", "dissolve", "fade_black",
                     "flash_white", "cut", "zoom_punch", "whip_pan",
-                    "focus_blur", "none")
+                    "focus_blur", "zoom_blur", "wipe", "none")
 STRONG_KINDS = {"push_through", "zoom_punch", "whip_pan", "flash_white",
-                "cut"}
+                "zoom_blur", "cut"}
 BREATH_KINDS = ("dissolve", "focus_blur")
 IMPACT_WORDS = ("impacto", "explosao", "colisao", "de repente", "choque",
                 "impact", "explosion", "collision", "suddenly", "crash",
@@ -229,7 +229,9 @@ def _explicit_transition(scene):
             return name
     aliases = {"corte seco": "cut", "corte": "cut", "zoom punch": "zoom_punch",
                "whip": "whip_pan", "foco": "focus_blur",
-               "desfoque": "focus_blur", "dissolucao": "dissolve"}
+               "desfoque": "focus_blur", "dissolucao": "dissolve",
+               "zoom blur": "zoom_blur", "wipe": "wipe",
+               "varredura": "wipe"}
     for key, value in aliases.items():
         if key in explicit:
             return value
@@ -289,7 +291,8 @@ def _candidate_transition(scene, energy, index):
         return (("zoom_punch", "push_through")[index % 2],
                 "clímax do arco de energia")
     rotation = ("push_through", "focus_blur", "dissolve", "zoom_punch",
-                "push_through", "whip_pan", "dissolve", "focus_blur")
+                "push_through", "whip_pan", "dissolve", "zoom_blur",
+                "wipe", "focus_blur")
     return rotation[index % len(rotation)], "variação do diretor (anti-monotonia)"
 
 
@@ -417,7 +420,8 @@ def bake_transition_filter(kind_in, kind_out, duration):
     corte seco não assa nada — é corte mesmo."""
     d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
     filters = []
-    blur_kinds = ("push_through", "zoom_punch", "whip_pan", "focus_blur")
+    blur_kinds = ("push_through", "zoom_punch", "whip_pan", "focus_blur",
+                  "zoom_blur")
     blur_head = kind_in in blur_kinds
     blur_tail = kind_out in blur_kinds
     for kind, is_in in ((kind_in, True), (kind_out, False)):
@@ -739,13 +743,47 @@ def _run(cmd):
 EFFECT_ZOOMS = {  # (zoom cabeça, zoom cauda) por transição
     "push_through": (0.20, 0.38), "zoom_punch": (0.34, 0.10),
     "whip_pan": (0.10, 0.16), "focus_blur": (0.0, 0.0),
+    "zoom_blur": (0.30, 0.30),
 }
+
+
+def _effect_fragment(effect, width, height, duration):
+    """Efeito da cena (effects.py): (preset, intensidade) | dict | str."""
+    if not effect:
+        return ""
+    if isinstance(effect, dict):
+        preset = effect.get("preset") or effect.get("effect_preset")
+        intensity = effect.get("intensity", effect.get("effect_intensity", 0.5))
+    elif isinstance(effect, (tuple, list)):
+        preset = effect[0]
+        intensity = effect[1] if len(effect) > 1 else 0.5
+    else:
+        preset, intensity = effect, 0.5
+    return effects.effect_chain(preset, intensity, width, height, duration)
+
+
+def _wipe_chain(kind_in, kind_out, duration, width, height):
+    """Wipe assado: caixa preta que recua na entrada (revela da
+    esquerda) e avança na saída. drawbox avalia x/w por frame;
+    crop não avalia largura por frame (verificado no FFmpeg 8.1)."""
+    d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
+    parts = []
+    if kind_in == "wipe":
+        parts.append(
+            f"drawbox=x='iw*min(1,t/{d:.3f})':y=0:w=iw:h=ih"
+            ":color=black:t=fill")
+    if kind_out == "wipe":
+        start = max(0.0, duration - d)
+        parts.append(
+            f"drawbox=x=0:y=0:w='iw*max(0,(t-{start:.3f})/{d:.3f})'"
+            ":h=ih:color=black:t=fill")
+    return ",".join(parts)
 
 
 def image_scene_filtergraph(width, height, duration, movement,
                            kind_in="none", kind_out="none",
                            options=None, apply_grade=False,
-                           movement_intensity=1.0):
+                           movement_intensity=1.0, effect=None):
     """Filtergraph completo de uma cena de imagem (Ken Burns + pontas).
 
     Entrada [0:v] imagem em loop; saída [v]. Push-through ganha overlay
@@ -766,15 +804,18 @@ def image_scene_filtergraph(width, height, duration, movement,
         base += f",scale={width}:{height},fps={FPS}"
     fades, blur_head, blur_tail = bake_transition_filter(
         kind_in, kind_out, duration)
+    fx = _effect_fragment(effect, width, height, duration)
+    wipe = _wipe_chain(kind_in, kind_out, duration, width, height)
     if not (blur_head or blur_tail):
-        chain = base + ("," + ",".join(fades) if fades else "")
+        parts = [base] + ([fx] if fx else []) + fades + ([wipe] if wipe else [])
+        chain = ",".join(parts)
         if apply_grade and grade_filter(opts):
             chain += "," + grade_filter(opts)
         return f"[0:v]{chain},format=yuv420p[v]"
     d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
     graph = [f"[0:v]split=2[base_in][blur_in]",
              f"[base_in]{base}[base]",
-             f"[blur_in]{base},gblur=sigma=10,format=yuva420p[blur0]"]
+             f"[blur_in]{base},gblur=sigma={16 if "zoom_blur" in (kind_in, kind_out) else 10},format=yuva420p[blur0]"]
     alpha_fades = []
     if blur_head:
         alpha_fades.append(f"fade=t=out:st=0:d={d}:alpha=1")
@@ -786,9 +827,10 @@ def image_scene_filtergraph(width, height, duration, movement,
         alpha_fades.append(
             f"fade=t=in:st={max(0, duration - d):.3f}:d={d}:alpha=1")
     graph.append(f"[blur0]{','.join(alpha_fades)}[blur]")
-    tail_chain = ",".join(fades + ([grade_filter(opts)]
-                                   if apply_grade and grade_filter(opts)
-                                   else []))
+    tail_chain = ",".join(([fx] if fx else []) + fades
+                          + ([wipe] if wipe else [])
+                          + ([grade_filter(opts)]
+                             if apply_grade and grade_filter(opts) else []))
     graph.append(f"[base][blur]overlay=0:0"
                  + (f",{tail_chain}" if tail_chain else "")
                  + ",format=yuv420p[v]")
@@ -798,13 +840,14 @@ def image_scene_filtergraph(width, height, duration, movement,
 def render_image_clip(image_path, out_path, duration, aspect="16:9",
                       movement="zoom_in", kind_in="none", kind_out="none",
                       options=None, apply_grade=False,
-                      movement_intensity=1.0):
+                      movement_intensity=1.0, effect=None):
     """Imagem -> clipe mudo com Ken Burns + transição assada."""
     width, height = SIZES.get(aspect, SIZES["16:9"])
     graph = image_scene_filtergraph(width, height, duration, movement,
                                     kind_in, kind_out, options,
                                     apply_grade=apply_grade,
-                                    movement_intensity=movement_intensity)
+                                    movement_intensity=movement_intensity,
+                                    effect=effect)
     _run([config.FFMPEG, "-y", "-loop", "1", "-i", str(image_path),
           "-filter_complex", graph, "-map", "[v]", "-t", str(duration),
           "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
@@ -826,7 +869,8 @@ def scene_clip_filter(duration, kind_in="none", kind_out="none",
 
 
 def video_filtergraph(width, height, duration, kind_in="none",
-                      kind_out="none", options=None, apply_grade=True):
+                      kind_out="none", options=None, apply_grade=True,
+                      effect=None):
     """Filtergraph p/ clipe de vídeo: pontas push-through (zoom+blur),
     fades de transição e grade única. Entrada [0:v], saída [v]."""
     opts = normalize_options(options)
@@ -856,8 +900,12 @@ def video_filtergraph(width, height, duration, kind_in="none",
     fades, blur_head, blur_tail = bake_transition_filter(
         kind_in, kind_out, duration)
     grade = grade_filter(opts) if apply_grade else ""
+    fx = _effect_fragment(effect, width, height, duration)
+    wipe = _wipe_chain(kind_in, kind_out, duration, width, height)
     if not (blur_head or blur_tail):
-        chain = ",".join([base] + fades + ([grade] if grade else []))
+        chain = ",".join([base] + ([fx] if fx else []) + fades
+                         + ([wipe] if wipe else [])
+                         + ([grade] if grade else []))
         return f"[0:v]{chain},format=yuv420p[v]"
     alpha_fades = []
     if blur_head:
@@ -869,11 +917,14 @@ def video_filtergraph(width, height, duration, kind_in="none",
     if blur_tail:
         alpha_fades.append(
             f"fade=t=in:st={max(0, duration - d):.3f}:d={d}:alpha=1")
-    tail_chain = ",".join(fades + ([grade] if grade else []))
+    tail_chain = ",".join(([fx] if fx else []) + fades
+                          + ([wipe] if wipe else [])
+                          + ([grade] if grade else []))
+    sigma = 16 if "zoom_blur" in (kind_in, kind_out) else 10
     return ";".join([
         "[0:v]split=2[base_in][blur_in]",
         f"[base_in]{base}[base]",
-        f"[blur_in]{base},gblur=sigma=10,format=yuva420p,"
+        f"[blur_in]{base},gblur=sigma={sigma},format=yuva420p,"
         f"{','.join(alpha_fades)}[blur]",
         f"[base][blur]overlay=0:0"
         + (f",{tail_chain}" if tail_chain else "")
