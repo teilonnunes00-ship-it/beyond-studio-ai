@@ -12,8 +12,8 @@ Estado 100% serializável em JSON (``save``/``load`` no data dir).
 com tratamento definido (gerar_ia / remover / buscar_outra) — cena
 aguardando ou rejeitada sem destino trava a renderização.
 
-Sem UI nova aqui: não há ``backend/static/`` neste repo (o frontend fica
-em ``frontend/`` e os endpoints em ``main.py`` são de outra frente).
+Sem UI: o estúdio é operado pelo Sol via API/motor (site removido
+em 15 dez 2026); endpoints em ``main.py``.
 Este módulo deixa a API pronta para o integrador expor; ver
 ``capabilities()``.
 """
@@ -401,7 +401,7 @@ def capabilities() -> dict:
         "limits": [
             "sem UI nova: não há backend/static/ neste repo e os "
             "endpoints (main.py) são de outra frente — API pronta para "
-            "o integrador expor e o frontend/ consumir",
+            "o Sol consumir via API",
             "miniatura é a thumb/url do candidato; cena gerar_ia sem "
             "imagem ainda não tem miniatura",
             "aprovar cena com auditoria bloqueada é permitido (decisão "

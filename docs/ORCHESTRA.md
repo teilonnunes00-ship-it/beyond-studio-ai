@@ -36,15 +36,23 @@ caixa-preta) lê roteiro e cenas e decide o clima:
    candidatos pontuados por tags do clima; faixa com termo incompatível
    (ex.: "happy upbeat" num terror) é **rejeitada**, não só penalizada;
    licença NC/ND/desconhecida também sai. Abaixo de 0,40, não serve.
-2. **Composição própria** se nada servir: melodia original procedural
-   melhorada — pads em camadas com detune suave (±cents) e filtro
-   passa-baixa animado, progressões com extensões (7ª/9ª), inversões e
-   variação entre ciclos (sem repetição óbvia), baixo com nota de
-   passagem, **melodia esparsa só fora da fala** (janelas de voz
-   detectadas; no ambiente/documentário são notas longas e raras, sem
-   batida), reverb de sala por convolução e loudness consistente
-   (~−20 dBFS RMS, limitador suave). 100% livre de direitos, registrada
-   como "Composição original Beyond Studio AI".
+2. **Composição própria** se nada servir — **gerador de melodia**
+   (15 dez 2026; antes a cama ficava ~17 dB abaixo da fala e sumia,
+   "só a narração"): pads em camadas com detune e filtro animado,
+   progressões com extensões (7ª/9ª), inversões e variação entre
+   ciclos, baixo com movimento (fundamental + quinta), **motivo
+   melódico em frases que evoluem** (A → A' → B → A'', ancorado nos
+   acordes, timbre dedilhado), **arpejos** que entram/saem ao longo
+   da peça e **pulso sutil conforme o clima** — espaço/mistério:
+   linha espaçosa e grave; terror: motivo curto descendente, sem
+   arpejo, nunca animado; ação/alegre: pulso e arpejo presentes.
+   A melodia toca **também sob a fala** (mais suave) e plena em
+   intro/pausas/outro. Cama normalizada a **−18 dBFS RMS**, reverb
+   de sala, 100% livre de direitos.
+   Controles do motor (sem UI — o Teilon usa o estúdio via Sol):
+   `BEYOND_MUSIC_MELODY=0` desliga a melodia, `BEYOND_MUSIC_VOLUME_DB`
+   ajusta a cama, `BEYOND_MUSIC_INTENSITY` (0–1) densidade/presença;
+   por cena: `music_melody`, `music_volume_db`, `music_intensity`.
 3. Origem/licença/autor sempre registrados no plano (`attribution`).
 
 No pipeline de produção o padrão é compor (rápido, sem rede por cena);
@@ -52,7 +60,10 @@ No pipeline de produção o padrão é compor (rápido, sem rede por cena);
 continua tendo prioridade se configurado.
 
 ### 3. Mixagem com ducking (`mix_with_ducking`)
-A trilha fica a −16 dB nas pausas e abaixa mais 9 dB durante a fala,
+Cama a −18 dB RMS, base **−9 dB** nas pausas/intro/outro (≈−27 RMS)
+e duck de só **−6 dB** durante a fala (≈−33 RMS, ~8 dB abaixo da
+voz — audível sem competir; medido no remix do buraco negro).
+Mix final normalizado para **≈−15 LUFS** (teto de pico −1 dB).
 com ducking suave: envelope de 25 ms, lookahead de 120 ms (abaixa
 antes da sílaba), ataque ~90 ms e release ~650 ms em domínio dB,
 ganho interpolado sem degrau — sem bombear e sem cobrir a voz.

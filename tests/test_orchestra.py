@@ -223,15 +223,51 @@ class TestCorrecaoTeilon1408(unittest.TestCase):
         self.assertTrue(q["chord_extensions_inversions"])
         self.assertTrue(q["progression_variation"])
         self.assertTrue(q["room_reverb"])
-        self.assertTrue(q["melody_only_outside_speech"])
-        self.assertAlmostEqual(q["loudness_rms_dbfs"], -20.0, delta=1.5)
+        self.assertTrue(q["melody_generator"])
+        self.assertAlmostEqual(q["loudness_rms_dbfs"], -18.0, delta=1.5)
         self.assertLessEqual(float(np.max(np.abs(meta["samples"]))), 0.96)
 
-    def test_melodia_esparsa_nao_pisa_na_fala(self):
-        # fala cobrindo tudo: nenhuma nota de melodia pode entrar
+    def test_gerador_de_melodia_toca_sob_a_fala_e_desliga(self):
+        # 15 dez 2026: melodia presente também sob a fala (suave),
+        # não mais só nas pausas; desligar volta à cama de pads.
         _, meta = orchestra.compose_melody(
-            "misterioso", 10, ambient=True, speech_windows=[(0.0, 10.0)])
-        self.assertEqual(meta["quality"]["sparse_melody_notes"], 0)
+            "misterioso", 30, ambient=True, speech_windows=[(0.0, 30.0)])
+        self.assertGreater(meta["quality"]["melody_notes"], 5)
+        _, meta = orchestra.compose_melody(
+            "misterioso", 30, ambient=True, melody=False)
+        self.assertEqual(meta["quality"]["melody_notes"], 0)
+        self.assertEqual(meta["quality"]["arpeggio_notes"], 0)
+
+    def test_mix_audivel_e_loudness_alvo(self):
+        # música sob a fala ~8 dB abaixo da voz (antes ~17: sumia)
+        sr = 44100
+        voice = np.zeros((sr * 6, 2), dtype=np.float32)
+        t = np.arange(sr * 4) / sr
+        voice[sr:sr * 5] = (0.35 * np.sin(2 * np.pi * 160 * t)
+                            + 0.15 * np.sin(2 * np.pi * 320 * t)).reshape(-1, 1)
+        _, meta = orchestra.compose_melody("misterioso", 6, ambient=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            vp = Path(tmp) / "voz.wav"
+            voice_humanize.write_wav(vp, voice, sr)
+            out = Path(tmp) / "mix.wav"
+            orchestra.mix_with_ducking(vp, meta["samples"], out, duration=6)
+            mix, _ = voice_humanize.read_wav(out)
+        lufs = orchestra.measure_lufs(mix)
+        self.assertAlmostEqual(lufs, -15.0, delta=1.5)
+        # ganho sob fala vs pausa: duck de só ~6 dB
+        gain = orchestra.ducking_gain(voice)
+        ratio_db = 20 * np.log10(np.mean(gain[sr * 2:sr * 4])
+                                 / np.mean(gain[:sr // 2]))
+        self.assertGreater(ratio_db, -8.0)
+        self.assertLess(ratio_db, -4.0)
+
+    def test_controles_sem_ui(self):
+        c = orchestra.music_controls({"music_melody": False,
+                                      "music_volume_db": 3,
+                                      "music_intensity": 0.4})
+        self.assertFalse(c["melody"])
+        self.assertEqual(c["volume_db"], 3.0)
+        self.assertEqual(c["intensity"], 0.4)
 
     def test_ducking_suave_sem_degrau(self):
         sr = 44100

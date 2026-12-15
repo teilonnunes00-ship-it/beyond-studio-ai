@@ -1,7 +1,6 @@
 from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, gpu_control, orchestra, pipeline, runpod_client, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
@@ -291,9 +290,12 @@ def orchestra_capabilities(user=Depends(guarded_user)):
                           "composição procedural livre por clima (sem GPU): "
                           "pads em camadas com detune, filtro animado, "
                           "progressão com extensões/inversões/variação, "
-                          "melodia esparsa só fora da fala, reverb de sala",
-                          "mixagem com ducking suave (lookahead) sob a "
-                          "narração original, loudness consistente",
+                          "GERADOR DE MELODIA: motivo em frases que "
+                          "evoluem + arpejos + pulso por clima, melodia "
+                          "audível sob a fala e plena em intro/pausas/"
+                          "outro, reverb de sala",
+                          "mixagem com ducking suave (lookahead), cama "
+                          "-18 dB RMS, base -9, duck -6, mix ~-15 LUFS",
                           "registro de origem/licença da trilha",
                           "voz original do Kokoro por padrão; humanização "
                           "é opção explícita, desligada (amount=0)"],
@@ -609,5 +611,9 @@ def gpu_api_key(data: GpuKeyIn, user=Depends(auth.current_user)):
     """Grava a chave do RunPod só no .env do servidor (mascarada)."""
     return gpu_control.set_api_key(data.api_key)
 
-# interface web (servida pelo próprio backend no MVP)
-app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")
+@app.get("/")
+def root():
+    """Sem site/UI (decisão do Teilon, 15 dez 2026): ele usa o
+    estúdio só através do Sol. A raiz só reporta o motor."""
+    return {"service": "BEYOND STUDIO AI (motor)", "ui": None,
+            "docs": "/docs", "health": "/api/health"}

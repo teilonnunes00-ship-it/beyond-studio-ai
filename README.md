@@ -10,11 +10,12 @@ desligada por padrão — ver `docs/NARRATED_ONLY.md`.
 
 ## O que já funciona nesta versão (MVP 0.1)
 
-- **Interface web v2** (`frontend/`): visual dark cinematográfico, login/cadastro, sidebar com
-  Estúdio (presets narrados, formulário em 3 passos, sem personagem), Produções (stats, progresso
-  ao vivo, player, cenas com keyframe e regeneração, diário dos agentes), Modelos (catálogo por
-  etapa com disponibilidade real) e Bancos livres (busca imagem/vídeo/áudio). Sem frameworks nem
-  imagens externas; responsiva para mobile.
+- **Motor sem site** (15 dez 2026): Teilon usa o estúdio só através do Sol;
+  launcher/frontend/apps foram removidos (histórico no Git). O backend/API
+  é o produto: pipeline, agentes, banco Drive, editor via API e testes.
+- **Gerador de melodia** no Agente de Orquestra: motivo em frases que
+  evoluem + arpejos + pulso por clima, melodia audível sob a narração
+  (cama −18 dB RMS, duck −6 dB, mix ≈−15 LUFS) — ver `docs/ORCHESTRA.md`.
 
 - Cadastro/login e projetos de vídeo narrado. (Fichas de personagem antigas
   continuam salvas no banco, fora do caminho; endpoints fechados sem a flag.)
@@ -75,8 +76,6 @@ Demo por linha de comando (cria usuário, projeto e produção narrada de teste)
 
 ```
 backend/app/   FastAPI: auth, projetos, personagens, produções, agentes, motores, pipeline
-frontend/      Interface web responsiva (servida pelo backend no MVP)
-apps/mobile/   App React Native/Expo consumindo a mesma API (esqueleto funcional)
 workflows/     Como ligar o ComfyUI + Wan 2.2
 docs/          Arquitetura, avaliação de modelos/licenças e roadmap
 tests/         Testes automatizados do pipeline

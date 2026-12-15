@@ -911,7 +911,7 @@ def _aux_install(pod_id):
                       "SRC=beyond-tmp; test -d $SRC/backend || "
                       "SRC=beyond-tmp/beyond-studio-ai; "
                       "cp -a $SRC/backend $SRC/scripts "
-                      "$SRC/frontend $SRC/workflows "
+                      "$SRC/workflows "
                       "beyond-studio-ai/ 2>/dev/null; echo SYNC_OK",
                       timeout=25)
             except Exception:

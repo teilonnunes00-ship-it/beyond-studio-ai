@@ -380,12 +380,26 @@ def _caption_events(scenes, style, synced_timings=None):
             else:
                 timings = word_timings(text, t, dur)
             if preset == "karaoke" and anim:
-                # grupos de até 6 palavras: legenda legível, sem parede de texto
-                for group in _chunks(timings, 6):
+                # grupos curtos (máx. 5 palavras / ~30 caracteres):
+                # legível no celular; \kf acende palavra a palavra no
+                # tempo real da voz e o grupo entra com pop suave
+                groups, cur, chars = [], [], 0
+                for item in timings:
+                    if cur and (len(cur) >= 5 or chars + len(item[0]) > 30):
+                        groups.append(cur)
+                        cur, chars = [], 0
+                    cur.append(item)
+                    chars += len(item[0]) + 1
+                if cur:
+                    groups.append(cur)
+                for group in groups:
                     body = "".join(
-                        f"{{\\k{max(1, int(round((end - ini) * 100)))}}}{_escape(w)} "
+                        f"{{\\kf{max(1, int(round((end - ini) * 100)))}}}{_escape(w)} "
                         for w, ini, end in group).strip()
-                    events.append((group[0][1], group[-1][2], "Legenda", body))
+                    tag = ("{\\fscx88\\fscy88\\t(0,%d,\\fscx100\\fscy100)}"
+                           % int(120 / speed))
+                    events.append((group[0][1], group[-1][2], "Legenda",
+                                   tag + body))
             elif preset == "typewriter" and anim:
                 for group in _chunks(timings, 8):
                     words = [w for w, _, _ in group]

@@ -9,10 +9,16 @@ mas os tempos vêm da voz real. Casamento por alinhamento de sequências
 reconhecida errada, inserida ou comida; palavras sem par têm o tempo
 interpolado entre os vizinhos casados.
 
-Fallback honesto: Whisper indisponível, áudio sem voz reconhecível ou
-alinhamento fraco demais -> devolve None e o pipeline usa a estimativa
-proporcional de subtitles.word_timings, registrando o método usado.
-Desligar: BEYOND_CAPTION_SYNC=0.
+Robustez (15 dez 2026): na produção do buraco negro o Whisper caiu
+com "Server disconnected" — o faster-whisper tentava conferir o
+modelo no HuggingFace (rede) mesmo com o modelo já em cache local, e
+uma única transcrição de 10 min sem retry derrubava tudo p/ o
+proporcional. Agora: modelo LOCAL primeiro (local_files_only, zero
+rede), áudio em blocos de ~90 s com retry por bloco e fallback p/ o
+modelo tiny local; um bloco que falhar não derruba os outros.
+Fallback honesto final: alinhamento fraco -> estimativa proporcional
+de subtitles.word_timings, registrando o método. Desligar:
+BEYOND_CAPTION_SYNC=0.
 """
 import os, re, subprocess, tempfile, unicodedata
 from difflib import SequenceMatcher
@@ -96,11 +102,42 @@ def align_words(script_words, heard):
     return out, ratio
 
 
-def transcribe_words(audio_path, language=None):
+_MODEL_CACHE = {}
+
+
+def _load_model(name):
+    """Modelo do cache local SEM rede; só baixa se não houver cache."""
+    if name in _MODEL_CACHE:
+        return _MODEL_CACHE[name]
+    from faster_whisper import WhisperModel
+    root = str(config.ROOT / "models" / "whisper")
+    try:
+        model = WhisperModel(name, device="cpu", compute_type="int8",
+                             download_root=root, local_files_only=True)
+    except Exception:
+        model = WhisperModel(name, device="cpu", compute_type="int8",
+                             download_root=root)
+    _MODEL_CACHE[name] = model
+    return model
+
+
+def _transcribe_chunk(model, audio, offset, language):
+    segments, _info = model.transcribe(
+        audio, language=language, vad_filter=True, word_timestamps=True)
+    heard = []
+    for seg in segments:
+        for w in seg.words or []:
+            if w.word.strip():
+                heard.append((w.word.strip(), offset + float(w.start),
+                              offset + float(w.end)))
+    return heard
+
+
+def transcribe_words(audio_path, language=None, chunk_seconds=90):
     """Palavras ouvidas [(texto, ini, fim)] via faster-whisper local.
 
-    Levanta exceção se o Whisper/modelo não estiver disponível — quem
-    chama decide o fallback. Não baixa modelo novo se já houver cache.
+    Blocos de ~90 s (overlap de 2 s, dedupe por tempo), retry por
+    bloco e fallback base->tiny local. Levanta só se nada funcionar.
     """
     audio_path = Path(audio_path)
     with tempfile.TemporaryDirectory() as tmp:
@@ -111,18 +148,45 @@ def transcribe_words(audio_path, language=None):
         if r.returncode != 0:
             raise RuntimeError(f"ffmpeg p/ Whisper falhou: {r.stderr[-300:]}")
         import soundfile as sf
-        audio, _ = sf.read(wav, dtype="float32")
-    from faster_whisper import WhisperModel
-    model = WhisperModel(MODEL, device="cpu", compute_type="int8",
-                         download_root=str(config.ROOT / "models" / "whisper"))
-    segments, _info = model.transcribe(
-        audio, language=language, vad_filter=True, word_timestamps=True)
-    heard = []
-    for seg in segments:
-        for w in seg.words or []:
-            if w.word.strip():
-                heard.append((w.word.strip(), float(w.start), float(w.end)))
-    return heard
+        audio, sr = sf.read(wav, dtype="float32")
+    if getattr(audio, "ndim", 1) > 1:
+        audio = audio[:, 0]
+    duration = len(audio) / sr
+    models = [MODEL] + (["tiny"] if MODEL != "tiny" else [])
+    last_exc = None
+    for name in models:
+        try:
+            model = _load_model(name)
+        except Exception as exc:
+            last_exc = exc
+            continue
+        heard, failed = [], 0
+        step = max(10, int(chunk_seconds))
+        starts = list(range(0, max(1, int(duration)), step)) or [0]
+        for start_s in starts:
+            chunk = audio[int(start_s * sr):int((start_s + step + 2) * sr)]
+            if len(chunk) < sr // 4:
+                continue
+            for attempt in range(2):
+                try:
+                    heard.extend(_transcribe_chunk(model, chunk,
+                                                   float(start_s), language))
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 1:
+                        failed += 1
+        if heard:
+            # dedupe do overlap: mesma palavra em tempos quase iguais
+            heard.sort(key=lambda w: w[1])
+            deduped = []
+            for w in heard:
+                if deduped and abs(w[1] - deduped[-1][1]) < 0.35 \
+                        and normalize_word(w[0]) == normalize_word(deduped[-1][0]):
+                    continue
+                deduped.append(w)
+            return deduped
+    raise RuntimeError(f"Whisper local falhou: {last_exc}")
 
 
 def sync_scenes(scenes, audio_path, language=None):

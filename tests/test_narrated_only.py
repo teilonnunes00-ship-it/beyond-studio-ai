@@ -161,14 +161,21 @@ class TestApiSemPersonagem(unittest.TestCase):
             "/api/characters/qualquer", headers=self.h).status_code, 403)
 
 
-class TestUiSemPersonagem(unittest.TestCase):
-    def test_frontend_sem_campos_de_personagem(self):
+class TestSemSiteUi(unittest.TestCase):
+    """15 dez 2026: Teilon não usa o site; launcher/frontend/apps
+    removidos, motor (API) continua."""
+
+    def test_pastas_de_ui_removidas(self):
         root = Path(__file__).resolve().parents[1]
-        html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
-        js = (root / "frontend" / "app.js").read_text(encoding="utf-8")
-        for proibido in ("charactersList", "addCharBtn", "addCharacter",
-                         "collectCharacters", "Fogo no Peito"):
-            self.assertNotIn(proibido, html + js)
+        for gone in ("launcher", "frontend", "apps"):
+            self.assertFalse((root / gone).exists(), gone)
+
+    def test_raiz_reporta_motor_sem_ui(self):
+        from fastapi.testclient import TestClient
+        from backend.app.main import app
+        r = TestClient(app, raise_server_exceptions=False).get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["ui"])
 
 
 if __name__ == "__main__":
