@@ -56,6 +56,9 @@ DEFAULT_OPTIONS = {
     "impact_gain_db": -18.0,    # impacto do gancho (sob a narração)
     "sting_gain_db": -24.0,     # sting discreto do reengate
     "question_popups": True,
+    "learned_rules": None,      # regras de curvas reais (learning)
+    "learned_rules_path": "",   # ou caminho p/ rules.json
+    "retention_briefing": None,  # briefing últimos 10 (dict/False)
 }
 
 _ENV_FLAGS = {
@@ -303,7 +306,7 @@ def plan_retention(scenes, options=None, title="", fx_plan=None):
         "hook": analyze_hook(scenes, title, opts),
         "interrupts": [], "inserted": [], "popups": [],
         "audio_impacts": [], "movement": [], "corrections": [],
-        "issues": [], "qc": None,
+        "issues": [], "qc": None, "learned_warnings": [],
     }
     if not scenes:
         plan["qc"] = _score(scenes, plan, fx_plan, opts)
@@ -485,7 +488,93 @@ def plan_retention(scenes, options=None, title="", fx_plan=None):
     plan["popups"] = kept
     plan["audio_impacts"].sort(key=lambda e: e["at_seconds"])
     plan["qc"] = _score(scenes, plan, fx_plan, opts)
+    plan["learned_warnings"] = _learned_warnings(plan, opts)
+    plan["issues"].extend(plan["learned_warnings"])
     return plan
+
+
+def _learned_warnings(plan, opts):
+    """Avisos do loop de aprendizado (curvas reais anteriores).
+
+    Só aviso no QC: nunca reescreve roteiro nem muda nota sozinho.
+    Regras vêm de opts['learned_rules'] ou do rules.json salvo por
+    retention_learning (data/retention-learning/rules.json)."""
+    rules = opts.get("learned_rules")
+    if rules is None:
+        try:
+            from . import retention_learning
+            rules = retention_learning.load_rules(
+                opts.get("learned_rules_path") or None)
+        except Exception:
+            rules = []
+    warnings = []
+    # briefing dos últimos 10 vídeos do formato (janela rolante)
+    briefing = opts.get("retention_briefing")
+    if briefing is None:
+        try:
+            from . import retention_briefing
+            fmt = "short" if plan["total_seconds"] <= 180 else "long"
+            briefing = retention_briefing.load_briefing(fmt)
+        except Exception:
+            briefing = None
+    if briefing:
+        metas = {m.get("type"): m for m in briefing.get("metas", [])}
+        if "hook_first_sentence" in metas and \
+                not plan["hook"]["hook_sentence"]:
+            warnings.append({
+                "at_seconds": 0.0, "agent": "briefing",
+                "severity": "aviso", "fixed": False,
+                "problem": "briefing dos últimos 10 cobra gancho "
+                           "forte e a 1ª frase não tem pergunta/"
+                           "número/promessa",
+                "suggestion": metas["hook_first_sentence"]["text_pt"]})
+        if "max_gap" in metas and plan["qc"] and \
+                plan["qc"]["max_gap_seconds"] > \
+                metas["max_gap"]["target_gap_seconds"]:
+            warnings.append({
+                "at_seconds": 0.0, "agent": "briefing",
+                "severity": "aviso", "fixed": False,
+                "problem": f"trecho sem reengate "
+                           f"({plan['qc']['max_gap_seconds']:.0f}s) "
+                           f"acima da meta do briefing "
+                           f"({metas['max_gap']['target_gap_seconds']}s)",
+                "suggestion": metas["max_gap"]["text_pt"]})
+        if "reengage_before_drop" in metas:
+            by = metas["reengage_before_drop"]["by_seconds"]
+            first = min((e["at_seconds"] for e in plan["interrupts"]
+                         if e["at_seconds"] > 0), default=None)
+            if first is None or first > by:
+                warnings.append({
+                    "at_seconds": float(by), "agent": "briefing",
+                    "severity": "aviso", "fixed": False,
+                    "problem": "nenhum pattern interrupt antes do "
+                               "ponto típico de queda dos últimos 10",
+                    "suggestion":
+                        metas["reengage_before_drop"]["text_pt"]})
+        plan["briefing_coverage"] = briefing.get("coverage_pt")
+    for rule in rules or []:
+        kind = rule.get("type")
+        if kind == "hook_drop" and not plan["hook"]["hook_sentence"]:
+            warnings.append({
+                "at_seconds": 0.0, "agent": "aprendizado",
+                "severity": "aviso", "fixed": False,
+                "problem": "curva real anterior perdeu muito no 1º "
+                           "minuto e a 1ª frase deste plano não tem "
+                           "pergunta/número/promessa",
+                "suggestion": rule.get("action_pt", "reforçar gancho")})
+        if kind in ("hook_drop", "chapter_drop"):
+            target = float(rule.get("target_gap_seconds") or 60)
+            if plan["qc"] and plan["qc"]["max_gap_seconds"] > target:
+                warnings.append({
+                    "at_seconds": 0.0, "agent": "aprendizado",
+                    "severity": "aviso", "fixed": False,
+                    "problem": f"maior trecho sem reengate "
+                               f"({plan['qc']['max_gap_seconds']:.0f}s) "
+                               f"acima do alvo aprendido "
+                               f"({target:.0f}s) de curva real",
+                    "suggestion": rule.get("action_pt",
+                                           "reengate mais cedo")})
+    return warnings
 
 
 def _score(scenes, plan, fx_plan, opts):

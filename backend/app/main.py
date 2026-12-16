@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize, youtube_analytics
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -273,6 +273,134 @@ def retention_capabilities(user=Depends(guarded_user)):
     """Agentes de retenção (retention.py): gancho, ritmo/reengate,
     movimento/texto e QC pré-render pontuado, sem UI."""
     return retention.capabilities()
+
+class RetentionCurveIn(BaseModel):
+    source: object = []          # CSV texto, JSON ou marcos manuais
+    duration_seconds: float = Field(default=0, ge=0, le=7200)
+    chapters: list = []
+    views: int = Field(default=0, ge=0)
+    reported_avg_seconds: float = Field(default=0, ge=0)
+    reported_avg_pct: float = Field(default=0, ge=0, le=200)
+    title: str = ""
+    save_rules: bool = False
+
+@app.get("/api/retention/learning/capabilities")
+def retention_learning_capabilities(user=Depends(guarded_user)):
+    """Loop de aprendizado de retenção: curva própria, regras p/ QC,
+    concorrente só dado público, adaptador OAuth opcional."""
+    return retention_learning.capabilities()
+
+@app.post("/api/retention/learning/analyze")
+def retention_learning_analyze(data: RetentionCurveIn,
+                               user=Depends(guarded_user)):
+    """Analisa curva de retenção do canal dele (CSV/JSON/marcos).
+    Não altera vídeo publicado; save_rules grava regras p/ o QC."""
+    try:
+        points = retention_learning.ingest(
+            data.source, data.duration_seconds or None)
+        analysis = retention_learning.analyze_curve(
+            points, data.duration_seconds or None,
+            chapters=data.chapters or None,
+            views=data.views or None,
+            reported_avg_seconds=data.reported_avg_seconds or None,
+            reported_avg_pct=data.reported_avg_pct or None,
+            title=data.title)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, str(exc))
+    rules = retention_learning.learned_rules_from([analysis])
+    saved = None
+    if data.save_rules:
+        saved = str(retention_learning.save_rules(rules))
+    return {"analysis": analysis, "learned_rules": rules,
+            "rules_saved_to": saved}
+
+class PublicVideosIn(BaseModel):
+    videos: list = []
+
+@app.post("/api/retention/learning/public-analysis")
+def retention_public_analysis(data: PublicVideosIn,
+                              user=Depends(guarded_user)):
+    """Concorrentes com dado PÚBLICO apenas (views/idade/outlier).
+    Retenção de concorrente é privada e nunca é estimada."""
+    return retention_learning.analyze_public_videos(data.videos)
+
+class AnalyticsFetchIn(BaseModel):
+    video_id: str = Field(min_length=1)
+    duration_seconds: float = Field(gt=0, le=7200)
+    title: str = ""
+    save_history: bool = True
+    save_rules: bool = False
+
+@app.get("/api/retention/learning/analytics/status")
+def analytics_status(user=Depends(guarded_user)):
+    """Estado do OAuth da Analytics API (sem expor credencial)."""
+    return youtube_analytics.status()
+
+@app.post("/api/retention/learning/analytics/fetch")
+def analytics_fetch(data: AnalyticsFetchIn,
+                    user=Depends(guarded_user)):
+    """Curva/métricas/tráfego reais do vídeo dele via API oficial.
+    Token só por ambiente/cofre; sem autorização, not_authorized."""
+    result = youtube_analytics.fetch_video(
+        data.video_id, data.duration_seconds, title=data.title)
+    if result.get("status") == "ok":
+        if data.save_history:
+            result["history_id"] = youtube_analytics.record_snapshot(
+                result)
+        if data.save_rules and result.get("learned_rules"):
+            result["rules_saved_to"] = str(
+                retention_learning.save_rules(
+                    result["learned_rules"]))
+    return result
+
+@app.get("/api/retention/learning/history")
+def retention_history(user=Depends(guarded_user)):
+    """Histórico SQLite local + comparação entre vídeos dele."""
+    return {"snapshots": youtube_analytics.list_history(),
+            "comparison": youtube_analytics.compare_videos()}
+
+@app.get("/api/retention/learning/briefing")
+def retention_briefing_get(fmt: str = "long",
+                           user=Depends(guarded_user)):
+    """Briefing pré-produção dos últimos 10 vídeos do formato
+    (long|short), regenerado do histórico local."""
+    if fmt not in ("long", "short"):
+        raise HTTPException(422, "fmt deve ser long ou short")
+    briefing = retention_briefing.build_briefing(
+        youtube_analytics.history_records(), fmt)
+    retention_briefing.save_briefing(briefing)
+    return briefing
+
+@app.post("/api/retention/learning/sync-latest")
+def retention_sync_latest(user=Depends(guarded_user)):
+    """Atualiza a janela dos últimos 10 com a API oficial (OAuth
+    dele). Sem autorização: not_authorized + cobertura manual."""
+    return youtube_analytics.sync_latest_videos()
+
+class ManualCurveIn(BaseModel):
+    video_id: str = ""
+    title: str = ""
+    duration_seconds: float = Field(gt=0, le=7200)
+    source: object = []
+    format: str = ""
+    theme: str = ""
+    opening_type: str = ""
+    published_at: str = ""
+    views: int = Field(default=0, ge=0)
+
+@app.post("/api/retention/learning/register-manual")
+def retention_register_manual(data: ManualCurveIn,
+                              user=Depends(guarded_user)):
+    """Entrada manual (CSV/print) p/ a janela dos últimos 10."""
+    try:
+        return youtube_analytics.register_manual(
+            data.video_id, data.title, data.duration_seconds,
+            data.source, fmt=data.format, theme=data.theme,
+            opening_type=data.opening_type,
+            published_at=data.published_at,
+            views=data.views or None)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, str(exc))
 
 @app.get("/api/stickers/capabilities")
 def stickers_capabilities(user=Depends(guarded_user)):
