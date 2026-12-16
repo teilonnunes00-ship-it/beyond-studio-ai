@@ -85,12 +85,28 @@ def scene_cache_key(params):
     return hashlib.sha256(blob).hexdigest()[:32]
 
 
+_SHA_CACHE = {}
+
+
 def _sha256_file(path):
+    """Hash de conteúdo com cache por (caminho, tamanho, mtime).
+
+    O editor re-hasheava TODOS os clipes-fonte a cada montagem, mesmo
+    com cache de cena quente; arquivo inalterado não é relido."""
+    path = Path(path)
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    if key in _SHA_CACHE:
+        return _SHA_CACHE[key]
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    if len(_SHA_CACHE) > 512:
+        _SHA_CACHE.clear()
+    _SHA_CACHE[key] = digest
+    return digest
 
 
 def _probe(path):
@@ -510,19 +526,6 @@ def assemble_cached(pid, prod):
         db.event(pid, "Posicionamento Inteligente",
                  f"Não aplicado (posições fixas mantidas): {e}")
     placement_seconds = time.perf_counter() - placement_started
-    sticker_seconds = 0.0
-    if stk_plan["events"]:
-        stk_started = time.perf_counter()
-        try:
-            stk_out = workdir / "final_base_stickers.mp4"
-            stickers.apply_overlays(base, stk_out, stk_plan["events"],
-                                    width, height)
-            stk_out.replace(base)
-        except Exception as e:  # sticker nunca derruba a produção
-            db.event(pid, "Agente de Stickers",
-                     f"Overlay não aplicado: {e}")
-        sticker_seconds = time.perf_counter() - stk_started
-
     srt = workdir / "final.srt"
     srt.write_text(pipeline.make_srt(scenes), encoding="utf-8")
     output = workdir / "final.mp4"
@@ -547,6 +550,20 @@ def assemble_cached(pid, prod):
     caption_burn = bool((style and style.get("enabled")) or texts
                         or opening or cta or overlay)
     overlay = overlay + ret_overlay
+    # Com queima, sticker+ASS num pass só (1 re-encode em vez de 2);
+    # sem queima, sticker declarado na base como antes.
+    sticker_seconds = 0.0
+    if stk_plan["events"] and not caption_burn:
+        stk_started = time.perf_counter()
+        try:
+            stk_out = workdir / "final_base_stickers.mp4"
+            stickers.apply_overlays(base, stk_out, stk_plan["events"],
+                                    width, height)
+            stk_out.replace(base)
+        except Exception as e:  # sticker nunca derruba a produção
+            db.event(pid, "Agente de Stickers",
+                     f"Overlay não aplicado: {e}")
+        sticker_seconds = time.perf_counter() - stk_started
     burn_seconds = 0.0
     if caption_burn:
         # ETAPA DECLARADA: queimar ASS re-encoda o vídeo inteiro (áudio
@@ -577,7 +594,19 @@ def assemble_cached(pid, prod):
             title_placement=placement_report.get("title"),
             cta_placement=placement_report.get("cta")),
             encoding="utf-8")
-        subtitles.burn_ass(base, ass, output)
+        if stk_plan["events"]:
+            stk_started = time.perf_counter()
+            try:
+                stickers.apply_overlays(
+                    base, output, stk_plan["events"], width, height,
+                    extra_filter=subtitles.ass_filter(ass))
+            except Exception as e:  # sticker nunca derruba a produção
+                db.event(pid, "Agente de Stickers",
+                         f"Overlay não aplicado: {e}")
+                subtitles.burn_ass(base, ass, output)
+            sticker_seconds = time.perf_counter() - stk_started
+        else:
+            subtitles.burn_ass(base, ass, output)
         burn_seconds = time.perf_counter() - burn_started
     else:
         shutil.copyfile(base, output)

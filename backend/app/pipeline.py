@@ -307,12 +307,19 @@ def assemble(pid, prod):
             hook_zoom=0.18 if (pos == 0 and ret_opts.get("hook"))
             else 0.0)
         graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
-        cmd = [config.FFMPEG, "-y", "-i", str(src)]
+        # Encode UNIFORME em toda cena (fps/GOP/pix_fmt/áudio): permite
+        # concat por stream copy depois, sem re-encodar o vídeo todo
+        # (medido: copy 0,10 s vs re-encode 4,07 s por 12 s de vídeo).
+        encode = ["-t", str(dur), "-c:v", "libx264", "-preset",
+                  "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                  "-r", "24", "-g", "48", "-keyint_min", "48",
+                  "-sc_threshold", "0", "-c:a", "aac", "-b:a", "160k",
+                  "-ar", "48000", "-ac", "2"]
+        audio_chain = f"aresample=48000,apad,atrim=0:{dur},asetpts=PTS-STARTPTS"
+        cmd = [config.FFMPEG, "-y", "-v", "error", "-i", str(src)]
         if has_audio:
             cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a",
-                    "-af", f"apad,atrim=0:{dur}",
-                    "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
-                    "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
+                    "-af", audio_chain] + encode + [str(out)]
         else:
             scene_audio = dict(s)
             scene_audio["voice"] = "en_us_michael" if english else "narrador_ptbr"
@@ -320,8 +327,7 @@ def assemble(pid, prod):
                 scene_audio, dur, workdir / f"scene_{s['idx']:03d}_audio.wav")
             cmd += ["-i", str(audio), "-filter_complex", graph,
                     "-map", "[v]", "-map", "1:a",
-                    "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast",
-                    "-crf", "20", "-c:a", "aac", "-b:a", "160k", str(out)]
+                    "-af", audio_chain] + encode + [str(out)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"Normalização da cena {s['idx']+1} falhou: "
@@ -330,12 +336,33 @@ def assemble(pid, prod):
     list_file = workdir / "concat.txt"
     list_file.write_text("".join(f"file '{p.resolve()}'\n" for p in normalized))
     base = workdir / "final_base.mp4"
-    r = subprocess.run([config.FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(base)],
+    # Concat por stream copy (cenas com encode uniforme): sem perda de
+    # geração e ~40x mais rápido; duração conferida, fallback re-encode.
+    expected = sum(float(s["duration_seconds"]) for s in scenes)
+    r = subprocess.run([config.FFMPEG, "-y", "-v", "error", "-f", "concat",
+                        "-safe", "0", "-i", str(list_file), "-c", "copy",
+                        "-movflags", "+faststart", str(base)],
                        capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
+    copy_ok = r.returncode == 0 and base.exists() \
+        and base.stat().st_size > 0
+    if copy_ok:
+        probe = subprocess.run(
+            [config.FFPROBE, "-v", "quiet", "-print_format", "json",
+             "-show_format", str(base)], capture_output=True, text=True)
+        try:
+            got = float(json.loads(probe.stdout)["format"]["duration"])
+            copy_ok = abs(got - expected) <= max(1.0, expected * 0.02)
+        except Exception:
+            copy_ok = False
+    if not copy_ok:
+        r = subprocess.run([config.FFMPEG, "-y", "-v", "error", "-f",
+                            "concat", "-safe", "0", "-i", str(list_file),
+                            "-c:v", "libx264", "-preset", "veryfast",
+                            "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+                            "-movflags", "+faststart", str(base)],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
     if (cine_opts.get("whoosh") and trans_plan) or \
             ret_plan["audio_impacts"]:
         try:
@@ -400,21 +427,6 @@ def assemble(pid, prod):
     except Exception as e:  # posicionamento nunca derruba a produção
         db.event(pid, "Posicionamento Inteligente",
                  f"Não aplicado (posições fixas mantidas): {e}")
-    if stk_plan["events"]:
-        try:
-            stk_out = workdir / "final_base_stickers.mp4"
-            stickers.apply_overlays(base, stk_out, stk_plan["events"],
-                                    width, height)
-            stk_out.replace(base)
-            db.event(pid, "Agente de Stickers",
-                     f"{len(stk_plan['events'])} sticker(s): " +
-                     "; ".join(f"{e['at_seconds']:.0f}s {e['sticker']} "
-                               f"({e['reason']})"
-                               for e in stk_plan["events"]) +
-                     "; créditos CC BY em creditos-stickers.md")
-        except Exception as e:  # sticker nunca derruba a produção
-            db.event(pid, "Agente de Stickers",
-                     f"Overlay não aplicado: {e}")
     srt = workdir / "final.srt"
     srt.write_text(make_srt(scenes), encoding="utf-8")
     output = workdir / "final.mp4"
@@ -432,7 +444,26 @@ def assemble(pid, prod):
     ret_overlay, _ = retention.overlay_events(
         scenes, ret_plan, play_w=play_w, play_h=play_h)
     overlay = overlay + ret_overlay
-    if (style and style.get("enabled")) or texts or opening or cta or overlay:
+    caption_burn = bool((style and style.get("enabled")) or texts
+                        or opening or cta or overlay)
+    # Com queima de legenda, sticker+ASS vão num pass só (antes eram
+    # 2 re-encodes do vídeo inteiro); sem queima, sticker na base.
+    if stk_plan["events"] and not caption_burn:
+        try:
+            stk_out = workdir / "final_base_stickers.mp4"
+            stickers.apply_overlays(base, stk_out, stk_plan["events"],
+                                    width, height)
+            stk_out.replace(base)
+            db.event(pid, "Agente de Stickers",
+                     f"{len(stk_plan['events'])} sticker(s): " +
+                     "; ".join(f"{e['at_seconds']:.0f}s {e['sticker']} "
+                               f"({e['reason']})"
+                               for e in stk_plan["events"]) +
+                     "; créditos CC BY em creditos-stickers.md")
+        except Exception as e:  # sticker nunca derruba a produção
+            db.event(pid, "Agente de Stickers",
+                     f"Overlay não aplicado: {e}")
+    if caption_burn:
         ass = workdir / "legendas.ass"
         # Agente de Sincronia: tempos reais da voz (Whisper) alinhados ao
         # roteiro; fallback proporcional registrado no diário.
@@ -456,7 +487,21 @@ def assemble(pid, prod):
             title_placement=placement_report.get("title"),
             cta_placement=placement_report.get("cta")),
             encoding="utf-8")
-        subtitles.burn_ass(base, ass, output)
+        if stk_plan["events"]:
+            try:
+                stickers.apply_overlays(
+                    base, output, stk_plan["events"], width, height,
+                    extra_filter=subtitles.ass_filter(ass))
+                db.event(pid, "Agente de Stickers",
+                         f"{len(stk_plan['events'])} sticker(s) + legenda "
+                         "num pass só; créditos CC BY em "
+                         "creditos-stickers.md")
+            except Exception as e:  # sticker nunca derruba a produção
+                db.event(pid, "Agente de Stickers",
+                         f"Overlay não aplicado: {e}")
+                subtitles.burn_ass(base, ass, output)
+        else:
+            subtitles.burn_ass(base, ass, output)
     else:
         import shutil
         shutil.copyfile(base, output)

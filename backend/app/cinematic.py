@@ -443,8 +443,10 @@ def grade_filter(options=None):
     opts = normalize_options(options)
     if not opts["grade"]:
         return ""
+    # curves no lugar de colorbalance: mesmo balanço, ~metade do
+    # tempo da cadeia (medido 15 dez 2026, ver effects.balance_curves)
     parts = ["eq=saturation=1.12:contrast=1.05:brightness=0.01:gamma=1.02",
-             "colorbalance=rs=0.02:bs=-0.02"]
+             effects.balance_curves(rs=0.02, bs=-0.02)]
     grain = int(opts.get("grain") or 0)
     if grain > 0:
         parts.append(f"noise=alls={min(grain, 20)}:allf=t+u")

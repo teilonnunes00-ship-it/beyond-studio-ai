@@ -505,17 +505,55 @@ def _tts_voice(scene, duration, out_path):
             pass  # humanização é enfeite: nunca derruba a produção
     return narration
 
+_MUSIC_COMMAND_FAILED = False  # disjuntor: 1 falha = orquestra no resto
+
+
+def _music_command_bed(scene, duration, out_path):
+    """Cama do MUSIC_COMMAND legado, com cache e disjuntor.
+
+    Antes: cada cena chamava o comando (busca/download de banco) com
+    timeout de 180 s SEM captura — um travamento de rede derrubava a
+    produção inteira (visto na demo de 15 dez 2026) e, se só falhasse,
+    repetia a espera cena a cena. Agora: sucesso cacheado por
+    clima+duração, falha/timeout abre o disjuntor p/ o processo e a
+    orquestra procedural assume sem travar."""
+    global _MUSIC_COMMAND_FAILED
+    if not config.MUSIC_COMMAND or _MUSIC_COMMAND_FAILED:
+        return None
+    mood = scene.get("music_mood", "contemplativo")
+    cache = (config.DATA_DIR / "music_command_cache"
+             / f"{mood}-{float(duration):.1f}s.wav")
+    if cache.exists() and cache.stat().st_size > 0:
+        return cache
+    music = out_path.with_name(out_path.stem + "_music.wav")
+    cmd = config.MUSIC_COMMAND.format(mood=mood, duration=duration,
+                                      out_file=str(music))
+    timeout = float(os.getenv("BEYOND_MUSIC_COMMAND_TIMEOUT", "60"))
+    try:
+        r = subprocess.run(cmd, shell=True, capture_output=True,
+                           text=True, timeout=timeout)
+    except Exception:
+        _MUSIC_COMMAND_FAILED = True
+        return None
+    if r.returncode != 0 or not music.exists():
+        _MUSIC_COMMAND_FAILED = True
+        return None
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.copyfile(music, cache)
+    except OSError:
+        pass
+    return music
+
+
 def make_audio(scene, duration, out_path: Path):
     """Agente de Orquestra: melodia livre no clima da cena (banco livre
     se BEYOND_ORCHESTRA_BANKS=1, senão composição própria) + voz
     original com ducking. MUSIC_COMMAND legado continua valendo."""
-    if config.MUSIC_COMMAND:
-        music = out_path.with_name(out_path.stem + "_music.wav")
-        cmd = config.MUSIC_COMMAND.format(mood=scene.get("music_mood", "contemplativo"),
-                                          duration=duration, out_file=str(music))
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=180)
-        if r.returncode == 0 and music.exists():
-            return _mix_voice(scene, duration, out_path, music)
+    music = _music_command_bed(scene, duration, out_path)
+    if music is not None:
+        return _mix_voice(scene, duration, out_path, music)
     narration = _tts_voice(scene, duration, out_path)
     try:
         from . import orchestra

@@ -114,6 +114,26 @@ def _f(value):
     return f"{value:.3f}".rstrip("0").rstrip(".") or "0"
 
 
+def balance_curves(rs=0.0, gs=0.0, bs=0.0, rm=0.0, gm=0.0, bm=0.0,
+                   rh=0.0, gh=0.0, bh=0.0):
+    """Equivalente rápido do colorbalance via curves (15 dez 2026).
+
+    Medido: colorbalance custava +3,9 s por cena de 6 s em 720p (o
+    filtro mais caro da grade); curves faz o mesmo balanço
+    sombras/médios/altas com diferença média de 0,9/255 no frame e
+    ~metade do tempo da cadeia. y(x) = x + sombras*0,75(1-x)² +
+    médios*2x(1-x) + altas*0,75x², amostrado em 5 pontos."""
+    def channel(s, m, h):
+        points = []
+        for x in (0.0, 0.25, 0.5, 0.75, 1.0):
+            y = x + 0.75 * s * (1 - x) ** 2 + 2.0 * m * x * (1 - x) \
+                + 0.75 * h * x ** 2
+            points.append(f"{_f(x)}/{_f(min(1.0, max(0.0, y)))}")
+        return "'" + " ".join(points) + "'"
+    return (f"curves=r={channel(rs, rm, rh)}"
+            f":g={channel(gs, gm, gh)}:b={channel(bs, bm, bh)}")
+
+
 # ------------------------------------------------------- cadeias FFmpeg
 def effect_chain(preset, intensity=0.5, width=1280, height=720,
                  duration=10.0):
@@ -133,21 +153,19 @@ def effect_chain(preset, intensity=0.5, width=1280, height=720,
     if preset == "cinema":
         return (f"eq=contrast={_f(1 + 0.10 * k)}:saturation={_f(1 + 0.08 * k)}"
                 f":brightness={_f(0.015 * k)}:gamma={_f(1 + 0.02 * k)},"
-                f"colorbalance=rs={_f(-0.03 * k)}:bs={_f(0.04 * k)}"
-                f":rh={_f(0.03 * k)}:bh={_f(-0.02 * k)},"
+                + balance_curves(rs=-0.03*k, bs=0.04*k, rh=0.03*k, bh=-0.02*k) + ","
                 f"vignette=angle={_f(0.40 + 0.20 * k)}")
     if preset == "teal_orange":
         return (f"eq=contrast={_f(1 + 0.08 * k)}:saturation={_f(1 + 0.14 * k)}"
                 f":brightness={_f(0.01 * k)},"
-                f"colorbalance=rs={_f(-0.06 * k)}:gs={_f(0.02 * k)}"
-                f":bs={_f(0.08 * k)}:rm={_f(0.03 * k)}:bm={_f(-0.03 * k)}"
-                f":rh={_f(0.07 * k)}:gh={_f(0.01 * k)}:bh={_f(-0.06 * k)},"
+                + balance_curves(rs=-0.06*k, gs=0.02*k, bs=0.08*k, rm=0.03*k,
+                               bm=-0.03*k, rh=0.07*k, gh=0.01*k,
+                               bh=-0.06*k) + ","
                 f"huesaturation=intensity={_f(0.10 * k)}")
     if preset == "vintage":
         return (f"eq=saturation={_f(1 - 0.28 * k)}:contrast={_f(1 + 0.04 * k)}"
                 f":brightness={_f(0.03 * k)}:gamma={_f(1 + 0.04 * k)},"
-                f"colorbalance=rs={_f(0.06 * k)}:bs={_f(-0.07 * k)}"
-                f":rh={_f(0.04 * k)}:bh={_f(-0.04 * k)},"
+                + balance_curves(rs=0.06*k, bs=-0.07*k, rh=0.04*k, bh=-0.04*k) + ","
                 f"curves=all='0/{_f(0.06 * k)} 0.5/0.52 1/{_f(1 - 0.05 * k)}',"
                 f"noise=alls={max(1, round(9 * k))}:allf=t+u,"
                 f"vignette=angle={_f(0.5 + 0.3 * k)}")
@@ -160,15 +178,14 @@ def effect_chain(preset, intensity=0.5, width=1280, height=720,
         # suspense legível: sombras azuladas + vinheta, brilho sobe junto
         return (f"eq=contrast={_f(1 + 0.12 * k)}:saturation={_f(1 - 0.10 * k)}"
                 f":brightness={_f(0.05 * k)}:gamma={_f(1 + 0.07 * k)},"
-                f"colorbalance=rs={_f(-0.04 * k)}:bs={_f(0.07 * k)}"
-                f":rh={_f(-0.01 * k)}:bh={_f(0.03 * k)},"
+                + balance_curves(rs=-0.04*k, bs=0.07*k, rh=-0.01*k, bh=0.03*k) + ","
                 f"vignette=angle={_f(0.45 + 0.25 * k)}")
     if preset == "horror":
         # dessaturado esverdeado, grão, vinheta — sem escurecer demais
         return (f"eq=contrast={_f(1 + 0.14 * k)}:saturation={_f(1 - 0.38 * k)}"
                 f":brightness={_f(0.045 * k)}:gamma={_f(1 + 0.08 * k)},"
-                f"colorbalance=rs={_f(-0.05 * k)}:gs={_f(0.05 * k)}"
-                f":bs={_f(0.02 * k)}:rh={_f(-0.03 * k)}:gh={_f(0.03 * k)},"
+                + balance_curves(rs=-0.05*k, gs=0.05*k, bs=0.02*k, rh=-0.03*k,
+                               gh=0.03*k) + ","
                 f"noise=alls={max(1, round(11 * k))}:allf=t+u,"
                 f"vignette=angle={_f(0.5 + 0.3 * k)}")
     if preset == "glow":
@@ -181,15 +198,14 @@ def effect_chain(preset, intensity=0.5, width=1280, height=720,
         return (f"format=gbrp,split=2[fxa][fxb];[fxb]crop=iw/3:ih/3:iw*2/3:0,"
                 f"scale={width}:{height},gblur=sigma=60,"
                 f"eq=brightness={_f(0.16 * k)}:saturation={_f(1 + 0.45 * k)},"
-                f"colorbalance=rs={_f(0.30 * k)}:gs={_f(0.10 * k)}"
-                f":bs={_f(-0.30 * k)}[fxbb];"
+                + balance_curves(rs=0.30*k, gs=0.10*k, bs=-0.30*k) + "[fxbb];"
                 f"[fxa][fxbb]blend=all_mode=screen:all_opacity={_f(0.34 * k)},format=yuv420p")
     if preset == "lens_flare":
         # brilho localizado (canto superior) — discreto, sem anéis falsos
         return (f"format=gbrp,split=2[fxa][fxb];[fxb]crop=iw/5:ih/5:iw*0.72:ih*0.05,"
                 f"scale={width}:{height},gblur=sigma=45,"
                 f"eq=brightness={_f(0.22 * k)}:saturation={_f(1 + 0.25 * k)},"
-                f"colorbalance=rs={_f(0.18 * k)}:bs={_f(-0.12 * k)}[fxbb];"
+                + balance_curves(rs=0.18*k, bs=-0.12*k) + "[fxbb];"
                 f"[fxa][fxbb]blend=all_mode=screen:all_opacity={_f(0.38 * k)},format=yuv420p")
     if preset == "film_grain":
         return f"noise=alls={max(1, round(14 * k))}:allf=t+u"

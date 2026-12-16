@@ -20,7 +20,7 @@ Fallback honesto final: alinhamento fraco -> estimativa proporcional
 de subtitles.word_timings, registrando o método. Desligar:
 BEYOND_CAPTION_SYNC=0.
 """
-import os, re, subprocess, tempfile, unicodedata
+import hashlib, json, os, re, subprocess, tempfile, unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -28,6 +28,10 @@ from . import config
 
 ENABLED = os.getenv("BEYOND_CAPTION_SYNC", "1") not in ("0", "false", "no")
 MODEL = os.getenv("BEYOND_WHISPER_MODEL", "base")
+# beam 1 (greedy): medido 18% mais rápido que o padrão 5, mesmas
+# palavras no material de teste; p/ alinhar tempo de palavra do
+# roteiro, busca larga não muda o resultado. BEYOND_WHISPER_BEAM=5 volta.
+BEAM_SIZE = int(os.getenv("BEYOND_WHISPER_BEAM", "1") or "1")
 MIN_MATCH_RATIO = 0.45  # abaixo disso o alinhamento não é confiável
 
 
@@ -123,7 +127,8 @@ def _load_model(name):
 
 def _transcribe_chunk(model, audio, offset, language):
     segments, _info = model.transcribe(
-        audio, language=language, vad_filter=True, word_timestamps=True)
+        audio, language=language, vad_filter=True, word_timestamps=True,
+        beam_size=BEAM_SIZE)
     heard = []
     for seg in segments:
         for w in seg.words or []:
@@ -133,13 +138,40 @@ def _transcribe_chunk(model, audio, offset, language):
     return heard
 
 
+def _transcript_cache_path(audio_path, language, chunk_seconds):
+    """Cache de transcrição por CONTEÚDO do áudio (sha256).
+
+    Re-render do editor com a mesma base não retranscreve: Whisper
+    custava ~0,5 s por segundo de vídeo a cada montagem."""
+    digest = hashlib.sha256()
+    with open(audio_path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    key = hashlib.sha256(
+        f"{digest.hexdigest()}|{MODEL}|{language}|{chunk_seconds}"
+        f"|beam{BEAM_SIZE}".encode()).hexdigest()[:24]
+    return config.DATA_DIR / "caption_cache" / f"{key}.json"
+
+
 def transcribe_words(audio_path, language=None, chunk_seconds=90):
     """Palavras ouvidas [(texto, ini, fim)] via faster-whisper local.
 
     Blocos de ~90 s (overlap de 2 s, dedupe por tempo), retry por
-    bloco e fallback base->tiny local. Levanta só se nada funcionar.
+    bloco e fallback base->tiny local. Resultado cacheado por hash
+    do áudio. Levanta só se nada funcionar.
     """
     audio_path = Path(audio_path)
+    cache_path = None
+    if os.getenv("BEYOND_CAPTION_CACHE", "1") != "0":
+        try:
+            cache_path = _transcript_cache_path(
+                audio_path, language, chunk_seconds)
+            if cache_path.exists():
+                cached = json.loads(cache_path.read_text(
+                    encoding="utf-8"))
+                return [(w, float(i), float(f)) for w, i, f in cached]
+        except Exception:
+            cache_path = None  # cache é otimização, nunca bloqueia
     with tempfile.TemporaryDirectory() as tmp:
         wav = str(Path(tmp) / "audio16k.wav")
         r = subprocess.run(
@@ -185,6 +217,14 @@ def transcribe_words(audio_path, language=None, chunk_seconds=90):
                         and normalize_word(w[0]) == normalize_word(deduped[-1][0]):
                     continue
                 deduped.append(w)
+            if cache_path is not None:
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    cache_path.write_text(
+                        json.dumps(deduped, ensure_ascii=False),
+                        encoding="utf-8")
+                except OSError:
+                    pass
             return deduped
     raise RuntimeError(f"Whisper local falhou: {last_exc}")
 

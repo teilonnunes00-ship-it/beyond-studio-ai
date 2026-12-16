@@ -228,8 +228,18 @@ def asset_path(item, animated=None):
     return ASSETS_DIR / "twemoji" / f"{item['id']}.svg"
 
 
+_CATALOG_CACHE = None
+
+
 def catalog():
-    """Catálogo curado com metadados e disponibilidade local."""
+    """Catálogo curado com metadados e disponibilidade local.
+
+    Cacheado no processo: o plano de 120 cenas chamava get() por
+    candidato e cada chamada refazia stat de 57 arquivos (~1,0 s
+    medidos). Devolve cópias p/ ninguém mutar o cache."""
+    global _CATALOG_CACHE
+    if _CATALOG_CACHE is not None:
+        return [dict(item) for item in _CATALOG_CACHE]
     out = []
     for sid, codepoint, category, animated, keywords in _ITEMS:
         item = {"id": sid, "codepoint": codepoint, "category": category,
@@ -242,13 +252,15 @@ def catalog():
         item["static_file"] = f"twemoji/{sid}.svg"
         item["static_available"] = asset_path(item, False).exists()
         out.append(item)
-    return out
+    _CATALOG_CACHE = out
+    return [dict(item) for item in out]
 
 
 def get(sticker_id):
-    for item in catalog():
+    catalog()  # garante o cache
+    for item in _CATALOG_CACHE:
         if item["id"] == sticker_id:
-            return item
+            return dict(item)
     return None
 
 
@@ -522,7 +534,7 @@ def _position_expr(position, width, height, animation, start, end,
     return x, y
 
 
-def overlay_filtergraph(events, width, height):
+def overlay_filtergraph(events, width, height, extra_filter=None):
     """filter_complex dos stickers sobre [0:v] -> [v]. Entradas 1..N.
 
     GIF animado em loop, SVG/PNG rasterizado pelo FFmpeg (librsvg),
@@ -563,7 +575,10 @@ def overlay_filtergraph(events, width, height):
             f":enable='between(t,{start:.3f},{end:.3f})'"
             f":eof_action=pass[ov{n}]")
         current = f"[ov{n}]"
-    chains.append(f"{current}format=yuv420p[v]")
+    # extra_filter (ex.: ass da legenda) na MESMA cadeia: 1 re-encode
+    # em vez de 2 (medido: overlay 4,9 s + queima 4,3 s por 12 s)
+    tail = f"{extra_filter}," if extra_filter else ""
+    chains.append(f"{current}{tail}format=yuv420p[v]")
     return ";".join(chains)
 
 
@@ -577,18 +592,33 @@ def _input_args(event):
     return ["-loop", "1", "-i", str(path)]
 
 
-def apply_overlays(input_path, output_path, events, width, height):
-    """Queima os stickers no vídeo (áudio copy). Sem eventos = copy."""
+def apply_overlays(input_path, output_path, events, width, height,
+                   extra_filter=None):
+    """Queima os stickers no vídeo (áudio copy). Sem eventos = copy.
+
+    extra_filter (ASS da legenda) entra na mesma cadeia quando há
+    sticker E legenda: um re-encode só."""
     input_path, output_path = Path(input_path), Path(output_path)
-    if not events:
+    if not events and not extra_filter:
         if input_path.resolve() != output_path.resolve():
             import shutil
             shutil.copyfile(input_path, output_path)
         return output_path
+    if not events:  # só o filtro extra (legenda sem sticker)
+        cmd = [config.FFMPEG, "-y", "-v", "error", "-i", str(input_path),
+               "-vf", extra_filter, "-c:v", "libx264", "-preset",
+               "veryfast", "-crf", "20", "-c:a", "copy",
+               "-movflags", "+faststart", str(output_path)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0 or not output_path.exists():
+            raise RuntimeError(f"Filtro extra falhou: {r.stderr[-800:]}")
+        return output_path
     cmd = [config.FFMPEG, "-y", "-v", "error", "-i", str(input_path)]
     for event in events:
         cmd += _input_args(event)
-    cmd += ["-filter_complex", overlay_filtergraph(events, width, height),
+    cmd += ["-filter_complex",
+            overlay_filtergraph(events, width, height,
+                                extra_filter=extra_filter),
             "-map", "[v]", "-map", "0:a?", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "20", "-c:a", "copy",
             "-movflags", "+faststart", str(output_path)]

@@ -41,6 +41,7 @@ inalterado). Com opt-in, a cama tenta o adapter ace_step.py primeiro
 e qualquer falha/indisponibilidade cai p/ esta orquestra procedural.
 Nada aqui liga GPU nem baixa modelo.
 """
+import functools
 import math
 import os
 import re
@@ -355,17 +356,27 @@ def _tone(freq, dur, sr, brightness, attack=0.4, decay_tau=None,
     """Tom em camadas: 3 osciladores com detune suave (±cents), harmônicos
     com brilho respirando no tempo (filtro animado) e envelope musical.
     É o que tira o pad do som de "senoide de teste" sem virar batida."""
-    t = np.arange(int(dur * sr)) / sr
+    # float32 + identidade trigonométrica das 3 camadas de detune:
+    # sin(a+hu)+sin(a-hd) = sin a(cos hu+cos hd) + cos a(sin hu-sin hd).
+    # Mesmo som (diferença máx. medida 0,0003), ~4x mais rápido que
+    # 18 senos float64 — _tone era 80% do tempo de composição.
+    t = np.arange(int(dur * sr), dtype=np.float32) / sr
+    breathe = (0.62 + 0.38 * np.sin(2 * np.pi * 0.07 * t + phase)) \
+        .astype(np.float32)
+    ratio = 2 ** (detune_cents / 1200.0)
+    d_up = 2 * np.pi * freq * (ratio - 1) * t
+    d_dn = 2 * np.pi * freq * (1 - 1 / ratio) * t
     y = np.zeros_like(t)
-    # abertura/fechamento lento do filtro: harmônicos altos entram e saem
-    breathe = 0.62 + 0.38 * np.sin(2 * np.pi * 0.07 * t + phase)
-    for cents, gain in ((-detune_cents, 0.55), (0.0, 1.0), (detune_cents, 0.55)):
-        f = freq * (2 ** (cents / 1200.0))
-        layer = np.sin(2 * np.pi * f * t + phase)
-        for h in range(2, 7):
-            layer = layer + ((brightness ** (h - 1)) * 0.42 / h * breathe
-                             * np.sin(2 * np.pi * f * h * t + phase * h))
-        y = y + gain * layer
+    for h in range(1, 7):
+        amp = 1.0 if h == 1 else (brightness ** (h - 1)) * 0.42 / h
+        angle = 2 * np.pi * freq * h * t + phase * h
+        layer = (np.sin(angle)
+                 * (1 + 0.55 * (np.cos(h * d_up) + np.cos(h * d_dn)))
+                 + np.cos(angle)
+                 * (0.55 * (np.sin(h * d_up) - np.sin(h * d_dn))))
+        if h > 1:
+            layer = layer * breathe
+        y = y + amp * layer
     y = y / 2.1
     # tremolo quase imperceptível: pad vivo, sem pulso rítmico
     y = y * (0.94 + 0.06 * np.sin(2 * np.pi * 0.11 * t + phase))
@@ -419,6 +430,7 @@ def _animated_lowpass(stereo, sr, base_hz=2600.0, depth=0.45, rate_hz=0.05):
     return out.astype(np.float32)
 
 
+@functools.lru_cache(maxsize=512)
 def _pluck(freq, dur, sr, brightness=0.5):
     """Nota melódica tipo piano/cordas dedilhadas: ataque rápido,
     decaimento natural, harmônicos que escurecem — a linha que o

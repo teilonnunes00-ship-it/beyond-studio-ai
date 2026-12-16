@@ -524,11 +524,19 @@ def build_ass(scenes, style, screen_texts=None, aspect="9:16",
     return "\n".join(lines) + "\n"
 
 
+def ass_filter(ass_path: Path):
+    """Filtro libass p/ embutir numa cadeia maior (1 pass só com
+    stickers, em vez de re-encodar o vídeo duas vezes)."""
+    ass = str(Path(ass_path).resolve()).replace("\\", "/") \
+        .replace(":", "\\:")
+    fonts = str(FONTS_DIR.resolve()).replace("\\", "/") \
+        .replace(":", "\\:")
+    return f"ass='{ass}':fontsdir='{fonts}'"
+
+
 def burn_ass(video_in: Path, ass_path: Path, video_out: Path):
     """Queima o ASS no vídeo (libass), copiando o áudio sem recodificar."""
-    ass = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
-    fonts = str(FONTS_DIR.resolve()).replace("\\", "/").replace(":", "\\:")
-    vf = f"ass='{ass}':fontsdir='{fonts}'"
+    vf = ass_filter(ass_path)
     r = subprocess.run(
         [config.FFMPEG, "-y", "-i", str(video_in), "-vf", vf,
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
