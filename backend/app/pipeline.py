@@ -8,7 +8,7 @@ import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import (agents, caption_sync, cinematic, config, db, effects,
-               retention, stickers, subtitles)
+               retention, smart_placement, stickers, subtitles)
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -377,6 +377,29 @@ def assemble(pid, prod):
         scenes, ret_plan, bible.get("stickers"),
         title=prod.get("title") or "")
     stickers.write_credits(workdir, stk_plan)
+    # Posicionamento inteligente: stickers/pop-ups/título/CTA desviam
+    # do objeto principal (saliência do frame de cada cena); fallback
+    # declarado p/ posição fixa se a análise falhar.
+    placement_report = {"placements": [], "highlight_placements": {},
+                        "title": None, "cta": None}
+    try:
+        placement_report = smart_placement.place_overlays(
+            base, scenes, stk_plan["events"], ret_plan,
+            opening_title=(prod.get("opening_title") or "").strip(),
+            final_cta=(prod.get("final_cta") or "").strip(),
+            aspect=prod.get("aspect", "9:16"),
+            options=bible.get("smart_placement"), workdir=workdir)
+        smart_placement.write_report(workdir, placement_report)
+        if placement_report["placements"]:
+            db.event(pid, "Posicionamento Inteligente",
+                     "; ".join(
+                         f"{p['at_seconds']:.0f}s {p['kind']} "
+                         f"{p['position']} (score {p['score']})"
+                         for p in placement_report["placements"]) +
+                     "; detalhe em smart-placement.md")
+    except Exception as e:  # posicionamento nunca derruba a produção
+        db.event(pid, "Posicionamento Inteligente",
+                 f"Não aplicado (posições fixas mantidas): {e}")
     if stk_plan["events"]:
         try:
             stk_out = workdir / "final_base_stickers.mp4"
@@ -400,9 +423,14 @@ def assemble(pid, prod):
     texts = subtitles.normalize_screen_texts(db.loads(prod.get("screen_texts_json"), []))
     opening = (prod.get("opening_title") or "").strip()
     cta = (prod.get("final_cta") or "").strip()
+    play_w, play_h = subtitles.SIZES.get(
+        prod.get("aspect", "9:16"), subtitles.SIZES["9:16"])
     overlay, overlay_styles = cinematic.overlay_events(
-        scenes, cine_opts)
-    ret_overlay, _ = retention.overlay_events(scenes, ret_plan)
+        scenes, cine_opts,
+        placements=placement_report["highlight_placements"],
+        play_w=play_w, play_h=play_h)
+    ret_overlay, _ = retention.overlay_events(
+        scenes, ret_plan, play_w=play_w, play_h=play_h)
     overlay = overlay + ret_overlay
     if (style and style.get("enabled")) or texts or opening or cta or overlay:
         ass = workdir / "legendas.ass"
@@ -414,7 +442,9 @@ def assemble(pid, prod):
                  f"Legenda: {sync_report['method']} — {sync_report['detail']}")
         # Destaques sincronizados à voz real quando há tempos do Whisper.
         overlay, _ = cinematic.overlay_events(
-            scenes, cine_opts, synced_timings=synced)
+            scenes, cine_opts, synced_timings=synced,
+            placements=placement_report["highlight_placements"],
+            play_w=play_w, play_h=play_h)
         overlay = overlay + ret_overlay
         ass.write_text(subtitles.build_ass(
             scenes, style or subtitles.default_style(), texts,
@@ -422,7 +452,9 @@ def assemble(pid, prod):
             opening_title=opening, final_cta=cta,
             synced_timings=synced, overlay_events=overlay,
             overlay_style_lines=cinematic.overlay_style_lines(width)
-            + retention.overlay_style_lines(width)),
+            + retention.overlay_style_lines(width),
+            title_placement=placement_report.get("title"),
+            cta_placement=placement_report.get("cta")),
             encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
     else:

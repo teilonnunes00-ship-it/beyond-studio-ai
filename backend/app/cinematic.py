@@ -600,7 +600,8 @@ OVERLAY_STYLES = [
 
 
 def overlay_events(scenes, options=None, synced_timings=None,
-                   total_seconds=None):
+                   total_seconds=None, placements=None,
+                   play_w=1280, play_h=720):
     """Eventos ASS (contador + destaques) e estilos necessários.
 
     Contador no topo-esquerdo (legenda fica embaixo — não cobre);
@@ -662,9 +663,18 @@ def overlay_events(scenes, options=None, synced_timings=None,
                 end = min(t + dur, at + 2.2)
                 if end - at < 0.5:
                     continue
+                # placement (smart_placement.py): destaque desvia do
+                # objeto principal; estilo é alinhamento 2 (base-
+                # centro), âncora na base central do retângulo
+                pos = ""
+                rect = ((placements or {}).get(i) or {}).get("rect")
+                if rect:
+                    pos = "\\pos(%d,%d)" % (
+                        int((rect[0] + rect[2] / 2) * play_w),
+                        int((rect[1] + rect[3]) * play_h))
                 events.append(
                     (at, end, "DestaqueNumero",
-                     "{\\fad(120,250)\\fscx60\\fscy60"
+                     "{" + pos + "\\fad(120,250)\\fscx60\\fscy60"
                      "\\t(0,220,\\fscx100\\fscy100)}" + _escape(label)))
             t += dur
     return events, OVERLAY_STYLES

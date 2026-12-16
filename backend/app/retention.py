@@ -615,20 +615,30 @@ OVERLAY_STYLES = [
 ]
 
 
-def overlay_events(scenes, plan):
-    """Eventos ASS dos pop-ups (gancho/pergunta no topo-centro).
+def overlay_events(scenes, plan, play_w=1280, play_h=720):
+    """Eventos ASS dos pop-ups (gancho/pergunta).
 
     Pop-up de número já é o DestaqueNumero do cinematic; aqui só
-    gancho e pergunta de reengate, sem colidir com a legenda."""
+    gancho e pergunta de reengate, sem colidir com a legenda. Com
+    placement (smart_placement.py) o pop-up vai p/ a coordenada que
+    desviou do objeto principal; sem, topo-centro como antes."""
     events = []
     for popup in plan.get("popups", []):
         if popup["kind"] not in ("hook", "question"):
             continue
         style = "RetencaoGancho" if popup["kind"] == "hook" \
             else "RetencaoPergunta"
+        pos = ""
+        rect = (popup.get("placement") or {}).get("rect")
+        if rect:
+            # estilo tem alinhamento 8 (topo-centro): âncora no topo
+            # central do retângulo escolhido
+            pos = "\\pos(%d,%d)" % (
+                int((rect[0] + rect[2] / 2) * play_w),
+                int(rect[1] * play_h))
         events.append((
             popup["at_seconds"], popup["end_seconds"], style,
-            "{\\fad(150,300)\\fscx70\\fscy70"
+            "{" + pos + "\\fad(150,300)\\fscx70\\fscy70"
             "\\t(0,240,\\fscx100\\fscy100)}" +
             cinematic._escape(popup["text"])))
     return events, OVERLAY_STYLES

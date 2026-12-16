@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, runpod_client, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -287,6 +287,13 @@ def stickers_catalog(q: str = "", category: str = "",
     """Catálogo de stickers com busca por palavra-chave PT/EN."""
     return {"items": stickers.search(q, category or None),
             "sources": stickers.SOURCES}
+
+@app.get("/api/smart-placement/capabilities")
+def smart_placement_capabilities(user=Depends(guarded_user)):
+    """Posicionamento inteligente de overlays (smart_placement.py):
+    saliência clássica numpy/PIL desvia stickers/pop-ups/título/CTA
+    do objeto principal; YOLO AGPL fora, SAM/MediaPipe roadmap."""
+    return smart_placement.capabilities()
 
 @app.get("/api/cinematic/capabilities")
 def cinematic_capabilities(user=Depends(guarded_user)):

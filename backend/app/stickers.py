@@ -320,12 +320,16 @@ def plan_stickers(scenes, retention_plan=None, options=None, title=""):
             return
         dur = float(over.pop("duration_seconds",
                              opts["duration_seconds"]))
+        position_forced = "position" in over
         event = {
             "sticker": sticker_id, "scene_index": scene_index,
             "at_seconds": round(max(0.0, at), 3),
             "end_seconds": round(min(total, max(0.0, at) + dur), 3),
             "duration_seconds": dur,
             "position": over.pop("position", opts["position"]),
+            # posição forçada na cena é respeitada pelo posicionamento
+            # inteligente (smart_placement.py); a do agente, não
+            "position_forced": position_forced,
             "size_ratio": float(over.pop("size_ratio",
                                          opts["size_ratio"])),
             "opacity": float(over.pop("opacity", opts["opacity"])),
@@ -482,8 +486,12 @@ def write_credits(workdir, plan):
 
 
 # ------------------------------------------------------------- overlay FFmpeg
-def _position_expr(position, width, height, animation, start, end):
-    """x/y do overlay fora da zona da legenda (rodapé ~16%)."""
+def _position_expr(position, width, height, animation, start, end,
+                   rect=None):
+    """x/y do overlay fora da zona da legenda (rodapé ~16%).
+
+    rect normalizado (smart_placement.py) vence a posição nomeada:
+    é a coordenada exata que desviou do objeto principal."""
     margin_x = max(12, int(width * 0.035))
     margin_y = max(12, int(height * 0.05))
     caption_zone = int(height * 0.16)
@@ -498,14 +506,19 @@ def _position_expr(position, width, height, animation, start, end):
         "above_caption_right": (right, above_caption),
         "above_caption_left": (left, above_caption),
     }
-    x, y = table.get(position, table["top_right"])
+    if rect:
+        x, y = str(int(rect[0] * width)), str(int(rect[1] * height))
+        side_right = rect[0] + rect[2] / 2 > 0.5
+    else:
+        x, y = table.get(position, table["top_right"])
+        side_right = "right" in position
     if animation == "slide":
         # entra deslizando da borda mais próxima em 0,35s
         slide = f"min(1,(t-{start:.3f})/0.35)"
-        if "right" in position:
-            x = f"({right})+(w+{margin_x})*(1-{slide})"
+        if side_right:
+            x = f"({x})+(w+{margin_x})*(1-{slide})"
         else:
-            x = f"({left})-(w+{margin_x})*(1-{slide})"
+            x = f"({x})-(w+{margin_x})*(1-{slide})"
     return x, y
 
 
@@ -541,8 +554,10 @@ def overlay_filtergraph(events, width, height):
         steps.append(f"fade=t=out:st={max(start, end - fade):.3f}"
                      f":d={fade:.3f}:alpha=1")
         chains.append(",".join(steps) + f"[stk{n}]")
+        placement = event.get("placement") or {}
         x, y = _position_expr(event["position"], width, height,
-                              event.get("animation"), start, end)
+                              event.get("animation"), start, end,
+                              rect=placement.get("rect"))
         chains.append(
             f"{current}[stk{n}]overlay=x='{x}':y='{y}'"
             f":enable='between(t,{start:.3f},{end:.3f})'"

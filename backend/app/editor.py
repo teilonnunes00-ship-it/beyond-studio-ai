@@ -23,7 +23,7 @@ Comportamento de sincronia quando a duração muda:
 import hashlib, json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
 from . import (caption_sync, cinematic, config, db, effects, pipeline,
-               retention, stickers, stock, subtitles)
+               retention, smart_placement, stickers, stock, subtitles)
 from .engines import SIZES, make_audio
 
 _executor_lock = threading.Lock()
@@ -492,6 +492,24 @@ def assemble_cached(pid, prod):
         scenes, ret_plan, bible.get("stickers"),
         title=prod.get("title") or "")
     stickers.write_credits(workdir, stk_plan)
+    # Posicionamento inteligente (smart_placement.py): overlays
+    # desviam do objeto principal; fallback p/ posição fixa.
+    placement_report = {"placements": [], "highlight_placements": {},
+                        "title": None, "cta": None}
+    placement_seconds = 0.0
+    placement_started = time.perf_counter()
+    try:
+        placement_report = smart_placement.place_overlays(
+            base, scenes, stk_plan["events"], ret_plan,
+            opening_title=(prod.get("opening_title") or "").strip(),
+            final_cta=(prod.get("final_cta") or "").strip(),
+            aspect=aspect, options=bible.get("smart_placement"),
+            workdir=workdir)
+        smart_placement.write_report(workdir, placement_report)
+    except Exception as e:  # posicionamento nunca derruba a produção
+        db.event(pid, "Posicionamento Inteligente",
+                 f"Não aplicado (posições fixas mantidas): {e}")
+    placement_seconds = time.perf_counter() - placement_started
     sticker_seconds = 0.0
     if stk_plan["events"]:
         stk_started = time.perf_counter()
@@ -515,8 +533,13 @@ def assemble_cached(pid, prod):
         db.loads(prod.get("screen_texts_json"), []))
     opening = (prod.get("opening_title") or "").strip()
     cta = (prod.get("final_cta") or "").strip()
-    overlay, _styles = cinematic.overlay_events(scenes, cine_opts)
-    ret_overlay, _ = retention.overlay_events(scenes, ret_plan)
+    play_w, play_h = subtitles.SIZES.get(aspect, subtitles.SIZES["9:16"])
+    overlay, _styles = cinematic.overlay_events(
+        scenes, cine_opts,
+        placements=placement_report["highlight_placements"],
+        play_w=play_w, play_h=play_h)
+    ret_overlay, _ = retention.overlay_events(
+        scenes, ret_plan, play_w=play_w, play_h=play_h)
     # Pop-up de retenção entra na queima quando ela já acontece
     # (legenda/textos/destaques); sozinho ele não força re-encode do
     # vídeo inteiro no editor — o cache rápido continua rápido. Na
@@ -534,7 +557,9 @@ def assemble_cached(pid, prod):
         db.event(pid, "Agente de Sincronia",
                  f"Legenda: {sync_report['method']} — {sync_report['detail']}")
         overlay, _ = cinematic.overlay_events(
-            scenes, cine_opts, synced_timings=synced)
+            scenes, cine_opts, synced_timings=synced,
+            placements=placement_report["highlight_placements"],
+            play_w=play_w, play_h=play_h)
         overlay = overlay + ret_overlay
         ass = workdir / "legendas.ass"
         # PlayRes do ASS continua o tamanho histórico do aspecto
@@ -548,7 +573,9 @@ def assemble_cached(pid, prod):
                 subtitles.SIZES.get(aspect, subtitles.SIZES["9:16"])[0])
             + retention.overlay_style_lines(
                 subtitles.SIZES.get(aspect,
-                                    subtitles.SIZES["9:16"])[0])),
+                                    subtitles.SIZES["9:16"])[0]),
+            title_placement=placement_report.get("title"),
+            cta_placement=placement_report.get("cta")),
             encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
         burn_seconds = time.perf_counter() - burn_started
@@ -571,6 +598,9 @@ def assemble_cached(pid, prod):
         "stickers": len(stk_plan["events"]),
         "sticker_credits": stk_plan["credits"],
         "sticker_seconds": round(sticker_seconds, 3),
+        "smart_placement": placement_report["placements"],
+        "caption_zone": placement_report.get("caption_zone"),
+        "smart_placement_seconds": round(placement_seconds, 3),
         "caption_burn_seconds": round(burn_seconds, 3),
         "total_seconds": round(time.perf_counter() - started, 3),
         "cache_dir": str(scene_cache_dir(pid)),

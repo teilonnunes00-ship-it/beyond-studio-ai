@@ -142,13 +142,19 @@ TITLE_ANIMATIONS = {
 }
 
 
-def _title_events(text, start, end, style_name, animation, style, play_w, play_h, position):
-    """Eventos ASS de um título/CTA animado. Retorna [(ini, fim, estilo, corpo)]."""
+def _title_events(text, start, end, style_name, animation, style, play_w, play_h, position,
+                  xy=None):
+    """Eventos ASS de um título/CTA animado. Retorna [(ini, fim, estilo, corpo)].
+
+    xy normalizado (smart_placement.py) vence a posição fixa: centro
+    do retângulo que desviou do objeto principal."""
     dur_ms = max(300, int((end - start) * 1000))
     fade_out = min(350, dur_ms // 4)
     cx = play_w // 2
     y = {"top": int(play_h * 0.16), "center": play_h // 2,
          "bottom": int(play_h * 0.79)}.get(position, int(play_h * 0.16))
+    if xy:
+        cx, y = int(xy[0] * play_w), int(xy[1] * play_h)
     # Auto-ajuste: título longo/fonte larga não pode vazar da tela.
     base_size = style["size"] * 1.35 * play_w / 720
     est_w = len(text) * base_size * 0.62
@@ -438,7 +444,8 @@ def _caption_events(scenes, style, synced_timings=None):
 
 def build_ass(scenes, style, screen_texts=None, aspect="9:16",
               opening_title="", final_cta="", synced_timings=None,
-              overlay_events=None, overlay_style_lines=None):
+              overlay_events=None, overlay_style_lines=None,
+              title_placement=None, cta_placement=None):
     """Monta o arquivo ASS completo (legendas + textos na tela)."""
     style = normalize_style(style)
     play_w, play_h = SIZES.get(aspect, SIZES["9:16"])
@@ -473,10 +480,21 @@ def build_ass(scenes, style, screen_texts=None, aspect="9:16",
         text = item["text"].upper() if PRESETS[item["preset"]].get("uppercase") \
             or item["kind"] in ("titulo", "cta") else item["text"]
         animation = item.get("animation")
+        placement = title_placement if item["kind"] == "titulo" \
+            else cta_placement if item["kind"] == "cta" else None
+        rect = (placement or {}).get("rect")
+        # âncora conforme alinhamento do estilo (topo=8, centro=5,
+        # base=2): o retângulo escolhido é respeitado de verdade
+        xy = None
+        if rect:
+            anchor_y = {"top": rect[1],
+                        "center": rect[1] + rect[3] / 2,
+                        "bottom": rect[1] + rect[3]}[item["position"]]
+            xy = (rect[0] + rect[2] / 2, anchor_y)
         if animation in TITLE_ANIMATIONS and style.get("animation", True):
             events.extend(_title_events(
                 text, item["start"], item["end"], name, animation,
-                sub, play_w, play_h, item["position"]))
+                sub, play_w, play_h, item["position"], xy=xy))
         else:
             tag = "{\\fad(200,200)\\fscx70\\fscy70\\t(0,220,\\fscx100\\fscy100)}" \
                 if style.get("animation", True) else ""
