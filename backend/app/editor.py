@@ -23,7 +23,7 @@ Comportamento de sincronia quando a duração muda:
 import hashlib, json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
 from . import (caption_sync, cinematic, config, db, effects, pipeline,
-               retention, stock, subtitles)
+               retention, stickers, stock, subtitles)
 from .engines import SIZES, make_audio
 
 _executor_lock = threading.Lock()
@@ -486,6 +486,24 @@ def assemble_cached(pid, prod):
     concat_seconds = time.perf_counter() - concat_started
     whoosh_seconds = _apply_whoosh(pid, base, workdir, trans_plan,
                                    cine_opts, ret_plan, ret_opts)
+    # Stickers: overlay declarado (re-encode só se houver evento);
+    # créditos CC BY automáticos junto à produção.
+    stk_plan = stickers.apply_stickers(
+        scenes, ret_plan, bible.get("stickers"),
+        title=prod.get("title") or "")
+    stickers.write_credits(workdir, stk_plan)
+    sticker_seconds = 0.0
+    if stk_plan["events"]:
+        stk_started = time.perf_counter()
+        try:
+            stk_out = workdir / "final_base_stickers.mp4"
+            stickers.apply_overlays(base, stk_out, stk_plan["events"],
+                                    width, height)
+            stk_out.replace(base)
+        except Exception as e:  # sticker nunca derruba a produção
+            db.event(pid, "Agente de Stickers",
+                     f"Overlay não aplicado: {e}")
+        sticker_seconds = time.perf_counter() - stk_started
 
     srt = workdir / "final.srt"
     srt.write_text(pipeline.make_srt(scenes), encoding="utf-8")
@@ -550,6 +568,9 @@ def assemble_cached(pid, prod):
         "whoosh_seconds": round(whoosh_seconds, 3),
         "caption_burn": caption_burn,
         "retention_qc": ret_plan["qc"],
+        "stickers": len(stk_plan["events"]),
+        "sticker_credits": stk_plan["credits"],
+        "sticker_seconds": round(sticker_seconds, 3),
         "caption_burn_seconds": round(burn_seconds, 3),
         "total_seconds": round(time.perf_counter() - started, 3),
         "cache_dir": str(scene_cache_dir(pid)),

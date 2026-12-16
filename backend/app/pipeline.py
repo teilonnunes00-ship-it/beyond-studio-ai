@@ -8,7 +8,7 @@ import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import (agents, caption_sync, cinematic, config, db, effects,
-               retention, subtitles)
+               retention, stickers, subtitles)
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -111,6 +111,11 @@ def plan(pid):
     ret_plan = retention.apply_retention(
         scenes, bible.get("retention"), title=prod.get("title") or "")
     bible["retention_qc"] = ret_plan["qc"]
+    stk_plan = stickers.apply_stickers(
+        scenes, ret_plan, bible.get("stickers"),
+        title=prod.get("title") or "")
+    bible["stickers"] = {"events": stk_plan["events"],
+                         "credits": stk_plan["credits"]}
     db.event(pid, "Agentes de Retenção",
              f"QC do plano {ret_plan['qc']['overall']}/100 "
              f"{ret_plan['qc']['scores']}; "
@@ -366,6 +371,27 @@ def assemble(pid, prod):
                          f"({i['reason']})" for i in trans_plan))
         except Exception as e:  # whoosh nunca derruba a produção
             db.event(pid, "Editor", f"Whoosh não aplicado: {e}")
+    # Stickers (agente ligado à retenção): overlay na base, antes da
+    # legenda; créditos CC BY automáticos junto à produção.
+    stk_plan = stickers.apply_stickers(
+        scenes, ret_plan, bible.get("stickers"),
+        title=prod.get("title") or "")
+    stickers.write_credits(workdir, stk_plan)
+    if stk_plan["events"]:
+        try:
+            stk_out = workdir / "final_base_stickers.mp4"
+            stickers.apply_overlays(base, stk_out, stk_plan["events"],
+                                    width, height)
+            stk_out.replace(base)
+            db.event(pid, "Agente de Stickers",
+                     f"{len(stk_plan['events'])} sticker(s): " +
+                     "; ".join(f"{e['at_seconds']:.0f}s {e['sticker']} "
+                               f"({e['reason']})"
+                               for e in stk_plan["events"]) +
+                     "; créditos CC BY em creditos-stickers.md")
+        except Exception as e:  # sticker nunca derruba a produção
+            db.event(pid, "Agente de Stickers",
+                     f"Overlay não aplicado: {e}")
     srt = workdir / "final.srt"
     srt.write_text(make_srt(scenes), encoding="utf-8")
     output = workdir / "final.mp4"
@@ -455,6 +481,9 @@ def quality_control(pid, prod, output: Path):
             "has_audio": has_audio, "scenes_done": done, "scenes_total": len(scenes),
             "issues": issues, "critical": critical,
             "retention_qc": ret_plan["qc"],
+            "sticker_credits": stickers.plan_stickers(
+                scenes, ret_plan, bible.get("stickers"),
+                title=prod.get("title") or "")["credits"],
             "file_size_mb": round(output.stat().st_size / 1e6, 2) if output.exists() else 0}
 
 def regenerate_scene(pid, scene_id):

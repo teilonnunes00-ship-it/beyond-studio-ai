@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, runpod_client, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, runpod_client, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -273,6 +273,20 @@ def retention_capabilities(user=Depends(guarded_user)):
     """Agentes de retenção (retention.py): gancho, ritmo/reengate,
     movimento/texto e QC pré-render pontuado, sem UI."""
     return retention.capabilities()
+
+@app.get("/api/stickers/capabilities")
+def stickers_capabilities(user=Depends(guarded_user)):
+    """Biblioteca de stickers (stickers.py): conjunto curado Noto
+    animado + Twemoji estático (CC BY 4.0), agente ligado à retenção,
+    overlay FFmpeg e créditos automáticos. OpenMoji/AnimatEmojis fora."""
+    return stickers.capabilities()
+
+@app.get("/api/stickers/catalog")
+def stickers_catalog(q: str = "", category: str = "",
+                     user=Depends(guarded_user)):
+    """Catálogo de stickers com busca por palavra-chave PT/EN."""
+    return {"items": stickers.search(q, category or None),
+            "sources": stickers.SOURCES}
 
 @app.get("/api/cinematic/capabilities")
 def cinematic_capabilities(user=Depends(guarded_user)):
