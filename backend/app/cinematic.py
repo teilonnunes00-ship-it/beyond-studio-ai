@@ -525,12 +525,13 @@ def detect_milestones(scenes):
 _NUMBER_RE = re.compile(
     r"(?P<num>\d+(?:[.,]\d+)?)\s*"
     r"(?P<unit>°\s?C|°\s?F|%|bilh(?:ão|ões)|milh(?:ão|ões)|mil|"
-    r"anos-luz|anos luz|light-years?|km/h|km|metros?|átomos?|atomos?|"
+    r"anos-luz|anos luz|light-years?|billions?|millions?|thousands?|km/h|km|metros?|átomos?|atomos?|"
     r"atoms?|anos?|years?|segundos?|seconds?|minutos?|minutes?|"
     r"graus?|degrees?|toneladas?|tons?|vezes|times)?"
     r"(?P<tail>\s+(?:por|per)\s+[\wÀ-ÿ]+(?:\s+[\wÀ-ÿ]+)?)?",
     re.IGNORECASE)
-_STRONG_UNITS = ("°", "%", "bilh", "milh", "anos-luz", "anos luz",
+_STRONG_UNITS = ("°", "%", "bilh", "milh", "billion", "million",
+                 "anos-luz", "anos luz",
                  "light-year", "km", "átomo", "atomo", "atom",
                  "graus", "degree", "tonelada", "vezes", "times")
 
@@ -870,17 +871,23 @@ def scene_clip_filter(duration, kind_in="none", kind_out="none",
 
 def video_filtergraph(width, height, duration, kind_in="none",
                       kind_out="none", options=None, apply_grade=True,
-                      effect=None):
+                      effect=None, hook_zoom=0.0):
     """Filtergraph p/ clipe de vídeo: pontas push-through (zoom+blur),
-    fades de transição e grade única. Entrada [0:v], saída [v]."""
+    fades de transição e grade única. Entrada [0:v], saída [v].
+
+    hook_zoom (agente de gancho, retention.py): zoom rápido extra na
+    1ª cena — rampa de 1,0 até 1+hook_zoom nos primeiros ~10s."""
     opts = normalize_options(options)
     d = min(TRANSITION_SECONDS, max(0.15, duration / 3))
     # zoom avaliado por frame conforme o efeito do diretor
     head_zoom = EFFECT_ZOOMS.get(kind_in, (0.0, 0.0))[0]
     tail_zoom = EFFECT_ZOOMS.get(kind_out, (0.0, 0.0))[1]
     zoom = "1"
+    if hook_zoom:
+        ramp = min(10.0, max(1.0, duration))
+        zoom = f"(1+{hook_zoom:.3f}*min(1,t/{ramp:.3f}))"
     if head_zoom:
-        zoom = f"(1+{head_zoom:.2f}*max(0,1-t/{d:.3f}))"
+        zoom = f"({zoom}+{head_zoom:.2f}*max(0,1-t/{d:.3f}))"
     if tail_zoom:
         zoom = (f"({zoom}+{tail_zoom:.2f}*"
                 f"pow(max(0,(t-{duration - d:.3f})/{d:.3f}),2))")

@@ -7,7 +7,8 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import agents, caption_sync, cinematic, config, db, effects, subtitles
+from . import (agents, caption_sync, cinematic, config, db, effects,
+               retention, subtitles)
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -105,6 +106,16 @@ def plan(pid):
     # decisões com motivo registradas na bíblia.
     decisions = cinematic.apply_transition_director(scenes)
     bible["transition_director"] = decisions
+    # Agentes de retenção (gancho/ritmo/movimento/QC pré-render):
+    # correções seguras no plano + nota registrada na bíblia.
+    ret_plan = retention.apply_retention(
+        scenes, bible.get("retention"), title=prod.get("title") or "")
+    bible["retention_qc"] = ret_plan["qc"]
+    db.event(pid, "Agentes de Retenção",
+             f"QC do plano {ret_plan['qc']['overall']}/100 "
+             f"{ret_plan['qc']['scores']}; "
+             f"{len(ret_plan['inserted'])} reengate(s) inserido(s), "
+             f"{len(ret_plan['issues'])} problema(s) sinalizado(s).")
     db.event(pid, "Diretor de Transições",
              "Variação por cena: " + ", ".join(
                  f"{d['index'] + 1}:{d['kind']}" for d in decisions))
@@ -130,6 +141,8 @@ def run_production(pid):
     _bible = db.loads(prod.get("bible_json"), {}) or {}
     cinematic.apply_transition_director(
         scenes, cinematic.normalize_options(_bible.get("cinematic")))
+    retention.apply_retention(scenes, _bible.get("retention"),
+                              title=prod.get("title") or "")
     characters = (db.q("SELECT * FROM characters WHERE project_id=? "
                        "ORDER BY created_at", (prod["project_id"],))
                   if config.characters_enabled() else [])
@@ -250,6 +263,16 @@ def assemble(pid, prod):
     # Diretor de efeitos: preset+intensidade por clima da cena
     # (effects.py; bible_json.effects / BEYOND_EFFECTS=0 controlam).
     fx_plan = effects.plan_effects(scenes, bible.get("effects"))
+    ret_opts = retention.normalize_options(bible.get("retention"))
+    ret_plan = retention.apply_retention(
+        scenes, ret_opts, title=prod.get("title") or "", fx_plan=fx_plan)
+    if ret_opts.get("qc"):
+        retention.write_report(workdir, ret_plan)
+        db.event(pid, "Agentes de Retenção",
+                 f"QC pré-render {ret_plan['qc']['overall']}/100 "
+                 f"{ret_plan['qc']['scores']}; maior trecho sem "
+                 f"reengate {ret_plan['qc']['max_gap_seconds']}s; "
+                 "relatório retention-qc.md junto à produção.")
     kind_in = {0: "none"}
     kind_out = {}
     for item in trans_plan:
@@ -275,7 +298,9 @@ def assemble(pid, prod):
         graph = cinematic.video_filtergraph(
             width, height, dur, kind_in.get(pos, "none"),
             kind_out.get(pos, "none"), cine_opts, apply_grade=True,
-            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]))
+            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]),
+            hook_zoom=0.18 if (pos == 0 and ret_opts.get("hook"))
+            else 0.0)
         graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
         cmd = [config.FFMPEG, "-y", "-i", str(src)]
         if has_audio:
@@ -306,7 +331,8 @@ def assemble(pid, prod):
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"Montagem FFmpeg falhou: {r.stderr[-800:]}")
-    if cine_opts.get("whoosh") and trans_plan:
+    if (cine_opts.get("whoosh") and trans_plan) or \
+            ret_plan["audio_impacts"]:
         try:
             from . import orchestra as _orch
             from .voice_humanize import read_wav, write_wav
@@ -320,8 +346,12 @@ def assemble(pid, prod):
                 samples = _np.stack([samples, samples], axis=1)
             mixed = cinematic.add_whooshes(
                 samples, [i["at_seconds"] for i in trans_plan
-                          if i.get("whoosh")],
+                          if i.get("whoosh")]
+                if cine_opts.get("whoosh") else [],
                 sr=sr, gain_db=cine_opts.get("whoosh_gain_db", -24.0))
+            mixed = retention.add_impacts(
+                mixed, ret_plan["audio_impacts"], sr=sr,
+                options=ret_opts)
             write_wav(wav, mixed, sr)
             remux = workdir / "final_base_whoosh.mp4"
             subprocess.run([config.FFMPEG, "-y", "-v", "error", "-i",
@@ -346,6 +376,8 @@ def assemble(pid, prod):
     cta = (prod.get("final_cta") or "").strip()
     overlay, overlay_styles = cinematic.overlay_events(
         scenes, cine_opts)
+    ret_overlay, _ = retention.overlay_events(scenes, ret_plan)
+    overlay = overlay + ret_overlay
     if (style and style.get("enabled")) or texts or opening or cta or overlay:
         ass = workdir / "legendas.ass"
         # Agente de Sincronia: tempos reais da voz (Whisper) alinhados ao
@@ -357,12 +389,14 @@ def assemble(pid, prod):
         # Destaques sincronizados à voz real quando há tempos do Whisper.
         overlay, _ = cinematic.overlay_events(
             scenes, cine_opts, synced_timings=synced)
+        overlay = overlay + ret_overlay
         ass.write_text(subtitles.build_ass(
             scenes, style or subtitles.default_style(), texts,
             aspect=prod.get("aspect", "9:16"),
             opening_title=opening, final_cta=cta,
             synced_timings=synced, overlay_events=overlay,
-            overlay_style_lines=cinematic.overlay_style_lines(width)),
+            overlay_style_lines=cinematic.overlay_style_lines(width)
+            + retention.overlay_style_lines(width)),
             encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
     else:
@@ -408,6 +442,10 @@ def quality_control(pid, prod, output: Path):
     if done != len(scenes):
         critical.append(f"{len(scenes)-done} cena(s) incompleta(s)")
     bible = db.loads(prod.get("bible_json"), {}) or {}
+    ret_plan = retention.plan_retention(
+        scenes, bible.get("retention"), title=prod.get("title") or "")
+    for issue in ret_plan["issues"]:
+        issues.append(f"retenção {issue['agent']}: {issue['problem']}")
     for c in bible.get("characters", []):
         missing = [s["idx"] + 1 for s in scenes if c["name"] not in (s["prompt"] or "")]
         if missing:
@@ -416,6 +454,7 @@ def quality_control(pid, prod, output: Path):
             "width": video.get("width"), "height": video.get("height"),
             "has_audio": has_audio, "scenes_done": done, "scenes_total": len(scenes),
             "issues": issues, "critical": critical,
+            "retention_qc": ret_plan["qc"],
             "file_size_mb": round(output.stat().st_size / 1e6, 2) if output.exists() else 0}
 
 def regenerate_scene(pid, scene_id):

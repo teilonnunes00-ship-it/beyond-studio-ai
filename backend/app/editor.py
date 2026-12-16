@@ -22,7 +22,8 @@ Comportamento de sincronia quando a duração muda:
 """
 import hashlib, json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-from . import caption_sync, cinematic, config, db, effects, pipeline, stock, subtitles
+from . import (caption_sync, cinematic, config, db, effects, pipeline,
+               retention, stock, subtitles)
 from .engines import SIZES, make_audio
 
 _executor_lock = threading.Lock()
@@ -256,7 +257,7 @@ def _encode_args():
 
 
 def _render_scene_segment(pid, scene, prod, kind_in, kind_out, cine_opts,
-                          english, workdir, effect=None):
+                          english, workdir, effect=None, hook_zoom=0.0):
     """Segmento normalizado da cena (resolução alvo, encode uniforme),
     do cache quando nada mudou. Devolve (path, hit, segundos, assinatura).
 
@@ -275,7 +276,8 @@ def _render_scene_segment(pid, scene, prod, kind_in, kind_out, cine_opts,
     factor = max(0.25, dur / max(0.1, clip_dur))
     graph = cinematic.video_filtergraph(width, height, dur, kind_in,
                                         kind_out, cine_opts,
-                                        apply_grade=True, effect=effect)
+                                        apply_grade=True, effect=effect,
+                                        hook_zoom=hook_zoom)
     graph = graph.replace("[0:v]", f"[0:v]setpts={factor:.4f}*PTS,", 1)
     params = {"v": RENDER_VERSION, "source_sha256": _sha256_file(src),
               "source_bytes": src.stat().st_size, "aspect": aspect,
@@ -386,10 +388,13 @@ def _concat_segments(segments, signatures, list_file, base,
     return "reencode", reason
 
 
-def _apply_whoosh(pid, base, workdir, trans_plan, cine_opts):
-    """Whoosh nas transições: remux só de áudio, vídeo copy (como no
+def _apply_whoosh(pid, base, workdir, trans_plan, cine_opts,
+                  ret_plan=None, ret_opts=None):
+    """Whoosh nas transições + impactos de retenção (boom do gancho,
+    sting do reengate): remux só de áudio, vídeo copy (como no
     pipeline; nunca derruba a produção). Devolve segundos gastos."""
-    if not (cine_opts.get("whoosh") and trans_plan):
+    impacts = (ret_plan or {}).get("audio_impacts") or []
+    if not ((cine_opts.get("whoosh") and trans_plan) or impacts):
         return 0.0
     started = time.perf_counter()
     try:
@@ -403,8 +408,12 @@ def _apply_whoosh(pid, base, workdir, trans_plan, cine_opts):
             import numpy as _np
             samples = _np.stack([samples, samples], axis=1)
         mixed = cinematic.add_whooshes(
-            samples, [i["at_seconds"] for i in trans_plan if i.get("whoosh")],
+            samples, [i["at_seconds"] for i in trans_plan
+                      if i.get("whoosh")]
+            if cine_opts.get("whoosh") else [],
             sr=sr, gain_db=cine_opts.get("whoosh_gain_db", -24.0))
+        mixed = retention.add_impacts(mixed, impacts, sr=sr,
+                                      options=ret_opts)
         write_wav(wav, mixed, sr)
         remux = workdir / "final_base_whoosh.mp4"
         subprocess.run([config.FFMPEG, "-y", "-v", "error", "-i", str(base),
@@ -445,6 +454,11 @@ def assemble_cached(pid, prod):
     cine_opts = cinematic.normalize_options(bible.get("cinematic"))
     trans_plan = cinematic.transition_plan(scenes, cine_opts)
     fx_plan = effects.plan_effects(scenes, bible.get("effects"))
+    ret_opts = retention.normalize_options(bible.get("retention"))
+    ret_plan = retention.apply_retention(
+        scenes, ret_opts, title=prod.get("title") or "", fx_plan=fx_plan)
+    if ret_opts.get("qc"):
+        retention.write_report(workdir, ret_plan)
     kind_in, kind_out = {0: "none"}, {}
     for item in trans_plan:
         kind_in[item["index"]] = item["kind"]
@@ -456,7 +470,9 @@ def assemble_cached(pid, prod):
         segment, hit, seconds, signature = _render_scene_segment(
             pid, scene, prod, kind_in.get(pos, "none"),
             kind_out.get(pos, "none"), cine_opts, english, workdir,
-            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]))
+            effect=(fx_plan[pos]["preset"], fx_plan[pos]["intensity"]),
+            hook_zoom=0.18 if (pos == 0 and ret_opts.get("hook"))
+            else 0.0)
         segments.append(segment)
         signatures.append(signature)
         scene_seconds += seconds
@@ -468,7 +484,8 @@ def assemble_cached(pid, prod):
     concat_mode, fallback_reason = _concat_segments(
         segments, signatures, workdir / "concat.txt", base, width, height)
     concat_seconds = time.perf_counter() - concat_started
-    whoosh_seconds = _apply_whoosh(pid, base, workdir, trans_plan, cine_opts)
+    whoosh_seconds = _apply_whoosh(pid, base, workdir, trans_plan,
+                                   cine_opts, ret_plan, ret_opts)
 
     srt = workdir / "final.srt"
     srt.write_text(pipeline.make_srt(scenes), encoding="utf-8")
@@ -481,8 +498,14 @@ def assemble_cached(pid, prod):
     opening = (prod.get("opening_title") or "").strip()
     cta = (prod.get("final_cta") or "").strip()
     overlay, _styles = cinematic.overlay_events(scenes, cine_opts)
+    ret_overlay, _ = retention.overlay_events(scenes, ret_plan)
+    # Pop-up de retenção entra na queima quando ela já acontece
+    # (legenda/textos/destaques); sozinho ele não força re-encode do
+    # vídeo inteiro no editor — o cache rápido continua rápido. Na
+    # criação (pipeline.assemble) o pop-up sempre é queimado.
     caption_burn = bool((style and style.get("enabled")) or texts
                         or opening or cta or overlay)
+    overlay = overlay + ret_overlay
     burn_seconds = 0.0
     if caption_burn:
         # ETAPA DECLARADA: queimar ASS re-encoda o vídeo inteiro (áudio
@@ -494,6 +517,7 @@ def assemble_cached(pid, prod):
                  f"Legenda: {sync_report['method']} — {sync_report['detail']}")
         overlay, _ = cinematic.overlay_events(
             scenes, cine_opts, synced_timings=synced)
+        overlay = overlay + ret_overlay
         ass = workdir / "legendas.ass"
         # PlayRes do ASS continua o tamanho histórico do aspecto
         # (subtitles.SIZES); o libass escala p/ 1920x1080 mantendo a
@@ -503,7 +527,10 @@ def assemble_cached(pid, prod):
             aspect=aspect, opening_title=opening, final_cta=cta,
             synced_timings=synced, overlay_events=overlay,
             overlay_style_lines=cinematic.overlay_style_lines(
-                subtitles.SIZES.get(aspect, subtitles.SIZES["9:16"])[0])),
+                subtitles.SIZES.get(aspect, subtitles.SIZES["9:16"])[0])
+            + retention.overlay_style_lines(
+                subtitles.SIZES.get(aspect,
+                                    subtitles.SIZES["9:16"])[0])),
             encoding="utf-8")
         subtitles.burn_ass(base, ass, output)
         burn_seconds = time.perf_counter() - burn_started
@@ -522,6 +549,7 @@ def assemble_cached(pid, prod):
         "concat_seconds": round(concat_seconds, 3),
         "whoosh_seconds": round(whoosh_seconds, 3),
         "caption_burn": caption_burn,
+        "retention_qc": ret_plan["qc"],
         "caption_burn_seconds": round(burn_seconds, 3),
         "total_seconds": round(time.perf_counter() - started, 3),
         "cache_dir": str(scene_cache_dir(pid)),
