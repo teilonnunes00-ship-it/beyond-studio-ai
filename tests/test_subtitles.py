@@ -17,12 +17,13 @@ SCENES = [
 
 
 class TestPresets(unittest.TestCase):
-    def test_six_presets_and_fonts(self):
+    def test_seven_presets_and_fonts(self):
         cat = subtitles.catalog()
-        self.assertEqual(len(cat["presets"]), 6)
+        self.assertEqual(len(cat["presets"]), 7)
         ids = {p["id"] for p in cat["presets"]}
         self.assertEqual(ids, {"karaoke", "pop", "typewriter",
-                               "cinematografico", "bold_viral", "neon_caixa"})
+                               "cinematografico", "bold_viral", "neon_caixa",
+                               "netflix"})
         self.assertGreaterEqual(len(cat["fonts"]), 6)
         for font in ("Anton-Regular.ttf", "BebasNeue-Regular.ttf",
                      "ArchivoBlack-Regular.ttf"):
@@ -55,13 +56,29 @@ class TestBuildAss(unittest.TestCase):
         expectations = {
             "karaoke": "\\k", "pop": "\\fscx55", "typewriter": "▌",
             "cinematografico": "\\fad", "bold_viral": "NUNCA",
-            "neon_caixa": "\\blur",
+            "neon_caixa": "\\blur", "netflix": "\\kf",
         }
         for preset, needle in expectations.items():
             ass = subtitles.build_ass(SCENES, {"preset": preset}, aspect="9:16")
             self.assertIn("[V4+ Styles]", ass, preset)
             self.assertIn("Dialogue:", ass, preset)
             self.assertIn(needle, ass, preset)
+
+    def test_netflix_preset_is_low_bottom_band(self):
+        # pedido do Teilon: legenda bem embaixo, tipo filme Netflix
+        style = subtitles.normalize_style({"preset": "netflix"})
+        self.assertEqual(style["position"], "bottom")
+        self.assertLessEqual(style["margin_v"], 40)
+        ass = subtitles.build_ass(SCENES, {"preset": "netflix"},
+                                  aspect="16:9")
+        legenda = next(l for l in ass.splitlines()
+                       if l.startswith("Style: Legenda"))
+        fields = legenda.split(",")
+        # Alignment 2 = base central; MarginV pequeno = bem embaixo
+        self.assertEqual(fields[-5], "2")
+        self.assertLessEqual(int(fields[-2]), 60)
+        self.assertIn("\\kf", ass)          # karaokê palavra a palavra
+        self.assertNotIn("\\fscx88", ass)   # sem pop, discreto
 
     def test_screen_texts_opening_and_cta(self):
         ass = subtitles.build_ass(

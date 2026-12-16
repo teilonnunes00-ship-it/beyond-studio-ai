@@ -170,7 +170,7 @@ def _question_for(scene, title, english, seed=0):
             "But what happens next?",
             f"So what does {topic} really mean?" if topic else
             "So what does it really mean?",
-            "And why has no one answered?",
+            "But could you actually survive it?",
             f"Could {topic} change everything?" if topic else
             "Could this change everything?",
         ]
@@ -179,7 +179,7 @@ def _question_for(scene, title, english, seed=0):
             "Mas o que acontece depois?",
             f"Então o que {topic} realmente significa?" if topic else
             "Então o que isso realmente significa?",
-            "E por que ninguém respondeu?",
+            "Mas você sobreviveria a isso?",
             f"Será que {topic} muda tudo?" if topic else
             "Será que isso muda tudo?",
         ]

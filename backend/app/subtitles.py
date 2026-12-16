@@ -7,6 +7,8 @@ Modelos (presets) de legenda queimada no vídeo:
 - cinematografico: frase elegante, caixa baixa, fade suave
 - bold_viral: fonte pesada, caixa alta, contorno forte, palavra-chave colorida
 - neon_caixa: caixa semitransparente + brilho (BorderStyle 3 + \\blur)
+- netflix: faixa bem embaixo tipo filme (margem inferior pequena),
+  frase mais longa, karaokê discreto palavra a palavra sem pop
 
 Timings palavra a palavra: o Agente de Sincronia (caption_sync.py) ouve a
 narração com Whisper (word timestamps) e alinha o roteiro à voz real —
@@ -117,6 +119,15 @@ PRESETS = {
         "shadow": 0, "position": "bottom", "margin_v": 150,
         "animation": True, "speed": 1.0, "bold": False, "uppercase": True,
         "box": True,
+    },
+    "netflix": {
+        "label": "Netflix (filme, bem embaixo)",
+        "description": "Faixa inferior discreta tipo filme: frase mais longa, "
+                       "karaokê suave palavra a palavra, sem pop nem caixa.",
+        "font": "Montserrat", "size": 44, "color": "#FFFFFF",
+        "highlight": "#FFE9A8", "outline_color": "#000000", "outline": 3,
+        "shadow": 1, "position": "bottom", "margin_v": 30,
+        "animation": True, "speed": 1.0, "bold": True, "uppercase": False,
     },
 }
 
@@ -340,7 +351,7 @@ def _style_line(name, style, play_w, scale=1.0, position=None):
     preset = PRESETS[style["preset"]]
     size = int(style["size"] * scale * play_w / 720)
     # Karaokê: Primary = cor após acender (destaque), Secondary = antes.
-    if style["preset"] == "karaoke":
+    if style["preset"] in ("karaoke", "netflix"):
         primary, secondary = style["highlight"], style["color"]
     else:
         primary, secondary = style["color"], style["highlight"]
@@ -385,13 +396,17 @@ def _caption_events(scenes, style, synced_timings=None):
                            for i, (_w, ini, fim) in enumerate(synced)]
             else:
                 timings = word_timings(text, t, dur)
-            if preset == "karaoke" and anim:
-                # grupos curtos (máx. 5 palavras / ~30 caracteres):
-                # legível no celular; \kf acende palavra a palavra no
-                # tempo real da voz e o grupo entra com pop suave
+            if preset in ("karaoke", "netflix") and anim:
+                # karaoke: grupos curtos (máx. 5 palavras / ~30
+                # caracteres) com pop suave; netflix: frase mais longa
+                # (máx. 8 palavras / ~46 caracteres) bem embaixo, só
+                # fade discreto. \kf acende palavra a palavra no
+                # tempo real da voz nos dois.
+                max_words, max_chars = (8, 46) if preset == "netflix" else (5, 30)
                 groups, cur, chars = [], [], 0
                 for item in timings:
-                    if cur and (len(cur) >= 5 or chars + len(item[0]) > 30):
+                    if cur and (len(cur) >= max_words
+                                or chars + len(item[0]) > max_chars):
                         groups.append(cur)
                         cur, chars = [], 0
                     cur.append(item)
@@ -402,7 +417,8 @@ def _caption_events(scenes, style, synced_timings=None):
                     body = "".join(
                         f"{{\\kf{max(1, int(round((end - ini) * 100)))}}}{_escape(w)} "
                         for w, ini, end in group).strip()
-                    tag = ("{\\fscx88\\fscy88\\t(0,%d,\\fscx100\\fscy100)}"
+                    tag = ("{\\fad(120,120)}" if preset == "netflix" else
+                           "{\\fscx88\\fscy88\\t(0,%d,\\fscx100\\fscy100)}"
                            % int(120 / speed))
                     events.append((group[0][1], group[-1][2], "Legenda",
                                    tag + body))
