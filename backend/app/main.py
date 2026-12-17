@@ -113,6 +113,22 @@ def stock_search(type: str = "image", q: str = "cinematic city night", limit: in
     except ValueError as e:
         raise HTTPException(422, str(e))
 
+class MixkitRegisterIn(BaseModel):
+    page_url: str = Field(min_length=10, max_length=300)
+
+@app.post("/api/stock/mixkit/register")
+def stock_mixkit_register(data: MixkitRegisterIn, user=Depends(guarded_user)):
+    """Registra UM item Mixkit escolhido manualmente (sem API/scraping).
+
+    Confere a licença na página pública do item: só entra Free License
+    (comercial, incl. YouTube monetizado, sem atribuição obrigatória);
+    Restricted (só pessoal) é rejeitada. Item registrado vira candidato
+    do diretor visual na cascata dos bancos externos."""
+    try:
+        return stock.register_mixkit_item(data.page_url.strip())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
 # ---- BEYOND VISUAL AI (planejamento visual: banco primeiro, IA só no que falta) ----
 class VisualPlanIn(BaseModel):
     script: str = Field(min_length=1)

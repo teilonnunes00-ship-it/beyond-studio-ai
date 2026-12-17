@@ -59,11 +59,59 @@ class TestStockNewSources(unittest.TestCase):
              patch.object(stock, "_nasa", return_value=b), \
              patch.object(stock, "_archive", return_value=[]), \
              patch.object(stock, "_pexels", return_value=[]), \
-             patch.object(stock, "_pixabay", return_value=[]):
+             patch.object(stock, "_pixabay", return_value=[]), \
+             patch.object(stock, "_mixkit", return_value=[]):
             r = stock.search("video", "q", limit=8)
         urls = [x["url"] for x in r["results"]]
         self.assertEqual(urls.count("https://x/1.mp4"), 1)
         self.assertEqual(urls[-1], "https://x/3.webm")  # mp4 primeiro
+
+FREE_HTML = """<html><head><title>Shapes in space of a supernova - Free Stock Video</title></head>
+<body><video src="https://assets.mixkit.co/videos/10418/10418-720.mp4"></video>
+<img src="https://assets.mixkit.co/videos/10418/10418-thumb-360-0.jpg">
+<p>Free Download Download this free stock video clip for commercial or personal use,
+under the Mixkit Stock Video Free License.</p>
+<p>HD Ready 720x1080, Full HD 1080x1920, Attributes, Duration, 0:11, Frame Rate, 24 fps</p>
+</body></html>"""
+RESTRICTED_HTML = """<html><head><title>Above desert hills - Free Stock Video</title></head>
+<body><p>Free Download - 720p Version for Personal Use only Download this free
+stock video clip for personal use only, under the Mixkit Restricted License.</p>
+<p>1280x720 Duration 0:20</p></body></html>"""
+
+class TestMixkit(unittest.TestCase):
+    def test_parse_free_license(self):
+        item = stock.parse_mixkit_item(
+            FREE_HTML,
+            "https://mixkit.co/free-stock-video/shapes-in-space-of-a-supernova-10418/")
+        self.assertEqual(item["license"], stock.MIXKIT_FREE_LICENSE)
+        self.assertEqual((item["width"], item["height"]), (1080, 1920))
+        self.assertEqual(item["duration"], 11)
+        self.assertTrue(item["url"].endswith("10418-720.mp4"))
+        self.assertFalse(item["attribution_required"])
+
+    def test_register_rejeita_restricted(self):
+        with self.assertRaises(ValueError):
+            stock.register_mixkit_item(
+                "https://mixkit.co/free-stock-video/above-desert-hills-15615/",
+                html=RESTRICTED_HTML)
+
+    def test_register_e_busca_no_registro(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(stock.config, "DATA_DIR", Path(td)):
+            item = stock.register_mixkit_item(
+                "https://mixkit.co/free-stock-video/shapes-in-space-of-a-supernova-10418/",
+                html=FREE_HTML)
+            self.assertEqual(item["source"], "Mixkit")
+            out = stock._mixkit("supernova space", 4, "video")
+            self.assertEqual(len(out), 1)
+            self.assertEqual(stock._mixkit("ocean", 4, "video"), [])
+            self.assertEqual(stock._mixkit("supernova", 4, "image"), [])
+
+    def test_browse_url(self):
+        self.assertEqual(stock.mixkit_browse_url("space"),
+                         "https://mixkit.co/free-stock-video/space/")
 
 if __name__ == "__main__":
     unittest.main()

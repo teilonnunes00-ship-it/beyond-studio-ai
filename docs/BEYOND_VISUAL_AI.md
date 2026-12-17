@@ -29,10 +29,13 @@ Recebe a narração/roteiro e identifica o conteúdo de cada trecho.
 
 ### Etapa 3 — Busca e geração de materiais
 - **Preferência por vídeo (decisão do Teilon, 17 dez 2026):** pequenos
-  takes de vídeo dos bancos antes de imagem parada. Cascata por cena:
-  vídeo do banco do Drive → vídeo de banco externo gratuito → imagem
-  do Drive → imagem externa (imagem sempre com Ken Burns) → IA só no
-  que faltar. O take só é preferido se passar no portão de fidelidade/
+  takes de vídeo dos bancos antes de imagem parada. **Regra de fonte
+  (Teilon, 17 dez 2026): take de vídeo nunca vem do banco do Drive** —
+  vídeo só de bancos externos (Mixkit, Pixabay, NASA, Internet Archive,
+  Wikimedia); o Drive é a fonte das imagens geradas dele. Cascata por
+  cena: vídeo de banco externo gratuito → imagem do Drive → imagem
+  externa (imagem sempre com Ken Burns) → IA só no que faltar. MP4 do
+  Drive é ignorado pelo diretor visual (`drive_bank.videos_ignored`). O take só é preferido se passar no portão de fidelidade/
   qualidade (`visual_ai.video_gate`): licença comercial registrada,
   relevância mínima ao conteúdo da cena, formato rígido do vídeo
   (16:9/9:16/1:1 com 6% de tolerância, dimensões conhecidas),
@@ -42,9 +45,23 @@ Recebe a narração/roteiro e identifica o conteúdo de cada trecho.
   (`media_preference.video_rejected_reasons`). Vídeo fiel também não
   atropela imagem já conhecida muito melhor (margem de pontuação
   0,35, ex.: imagem excelente do Drive x take externo fraco).
-- **Bancos de mídia:** Drive do Teilon primeiro em cada tipo; depois
-  NASA, Pixabay, Wikimedia Commons, Openverse e Internet Archive
-  (Pexels quando a emissão de chaves reabrir). Priorizar fontes
+- **Bancos de mídia:** imagem parada: Drive do Teilon primeiro, depois
+  externos. Take de vídeo: só externos — NASA, Pixabay, Wikimedia
+  Commons, Openverse, Internet Archive e Mixkit (Pexels quando a
+  emissão de chaves reabrir); nunca MP4 do Drive.
+- **Mixkit (Envato, 17 dez 2026):** sem API pública e os termos proíbem
+  scripts/bots para baixar em massa ou raspar a biblioteca — não há
+  busca automática. Item é escolhido um a um no navegador
+  (`mixkit_browse_url`) e registrado via
+  `POST /api/stock/mixkit/register`, que confere a licença na página
+  pública do item. Só entra **Mixkit Stock Video Free License**: uso
+  comercial incl. YouTube monetizado, sem atribuição obrigatória (crédito
+  registrado mesmo assim). Item sob **Restricted License** (só uso
+  pessoal/não comercial — comum nos clipes de espaço, com download
+  grátis 720p pessoal e versão comercial via Envato) é rejeitado.
+  Registrados ficam em `data/mixkit_registry.json` e entram na cascata
+  dos externos com origem/autor/licença/página; formato rígido e
+  portão do take valem igual. Não redistribuir item isolado como stock. Priorizar fontes
   confiáveis e material relevante; verificar licença e atribuição;
   **registrar a origem de cada material** (fonte, autor, licença,
   página). Não gerar por IA o que o banco já resolve bem.

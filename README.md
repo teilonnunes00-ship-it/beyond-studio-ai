@@ -105,7 +105,8 @@ Com o `.env` desta máquina, o Beyond já usa: **Kokoro-82M** (voz pt-BR),
 **Whisper base** (legendas automáticas), **Qwen3-1.7B local** (roteirista,
 suba com `scripts/start_llm.sh`), **trilha de banco livre** por clima e
 **bancos gratuitos de imagem/vídeo/áudio** (Wikimedia + NASA + Internet Archive filtrado + Openverse sem chave;
-Pexels/Pixabay com chave gratuita) em `GET /api/stock/search` e no painel
+Pexels/Pixabay com chave gratuita; Mixkit por registro de item escolhido,
+só Free License comercial — sem API/scraping) em `GET /api/stock/search` e no painel
 "Bancos gratuitos" da interface. Fundo de cena pode vir do banco com
 `BEYOND_STOCK_BG=1`. Detalhes e licenças em `docs/MODELS.md`.
 

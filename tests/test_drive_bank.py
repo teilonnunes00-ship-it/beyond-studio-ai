@@ -173,7 +173,9 @@ class TestVideoClips(DriveBankTestCase):
         self.assertEqual([r["drive_file_id"] for r in only_img["results"]],
                          ["a1"])
 
-    def test_plano_visual_escolhe_clipe_do_banco(self):
+    def test_plano_visual_ignora_clipe_do_drive(self):
+        # regra do Teilon (17 dez 2026): take de vídeo nunca vem do
+        # Drive; só com MP4 na pasta e sem externo, cena vai p/ IA
         fake = FakeDrive([drive_video(
             "v10", "Video Cena V10 - Buraco Negro - 16x9 864x480.mp4")])
         plan = visual_ai.plan_visuals(
@@ -183,7 +185,5 @@ class TestVideoClips(DriveBankTestCase):
             drive_search_fn=lambda q, a, limit=6: drive_bank.search_candidates(
                 q, a, limit=limit, runner=fake))
         scene = plan["scenes"][0]
-        self.assertEqual(scene["decision"], "banco")
-        self.assertEqual(scene["chosen"]["kind"], "video")
-        self.assertEqual(scene["chosen"]["duration"], 8.0)
-        self.assertIn("clipe de vídeo", scene["decision_reason"])
+        self.assertEqual(scene["decision"], "gerar_ia")
+        self.assertEqual(scene["drive_bank"]["videos_ignored"], 1)

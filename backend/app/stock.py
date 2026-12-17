@@ -12,10 +12,18 @@ Fontes sem chave:
   uso comercial e modificação (domínio público/CC0/CC BY/CC BY-SA);
   itens sem licença clara são descartados.
 Com chave gratuita do usuário (opcional): Pexels e Pixabay (vídeo/imagem).
+- Mixkit (Envato): SEM API pública e os termos proíbem scripts/bots para
+  baixar em massa ou raspar a biblioteca — por isso NÃO há busca automática
+  aqui. O caminho limpo é registrar item escolhido um a um
+  (``register_mixkit_item``): lê a página pública do item, confere a licença
+  e só aceita "Mixkit Stock Video Free License" (uso comercial incl. YouTube
+  monetizado, sem atribuição obrigatória). Item sob "Restricted License"
+  (só uso pessoal/não comercial) é REJEITADO. Itens registrados entram na
+  busca como candidatos com origem/licença, na mesma cascata dos externos.
 Tudo que é baixado deve manter crédito/licença registrados — a busca devolve
 creator/license/page para a produção guardar a atribuição.
 """
-import hashlib, ipaddress, os, socket
+import hashlib, ipaddress, json, os, re, socket, time
 from pathlib import Path
 from urllib.parse import urlparse
 import httpx
@@ -275,6 +283,130 @@ def _archive(query, limit, media="video"):
                 "mime": "image/jpeg"})
     return out
 
+
+# ---- Mixkit (Envato): registro de item escolhido, sem scraping ----
+MIXKIT_FREE_LICENSE = "Mixkit Stock Video Free License"
+MIXKIT_LICENSE_URL = "https://mixkit.co/license/"
+MIXKIT_TERMS_URL = "https://mixkit.co/terms/"
+_MIXKIT_PAGE_RE = re.compile(
+    r"^https://mixkit\.co/free-stock-video/[a-z0-9-]+-(\d+)/?$")
+
+def mixkit_browse_url(query: str) -> str:
+    """URL pública p/ escolher item no navegador (busca manual, sem bot)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (query or "").lower()).strip("-")
+    return f"https://mixkit.co/free-stock-video/{slug}/" if slug else \
+        "https://mixkit.co/free-stock-video/"
+
+def parse_mixkit_item(html: str, page_url: str) -> dict:
+    """Extrai metadados da página pública de UM item Mixkit escolhido.
+
+    Licença é por item: Free (comercial, incl. YouTube monetizado, sem
+    atribuição obrigatória) ou Restricted (só pessoal/não comercial).
+    Devolve o candidato; quem chama decide aceitar (só Free entra).
+    """
+    m = _MIXKIT_PAGE_RE.match((page_url or "").strip())
+    if not m:
+        raise ValueError("URL não é página de item de vídeo do Mixkit")
+    item_id = m.group(1)
+    text = re.sub(r"<[^>]+>", " ", html or "")
+    text = re.sub(r"\s+", " ", text)
+    if "Restricted License" in text and "Free License" not in text.replace(
+            "Restricted License", ""):
+        license_name = "Mixkit Stock Video Restricted License"
+    elif "Mixkit Stock Video Free License" in text or \
+            "commercial or personal use" in text:
+        license_name = MIXKIT_FREE_LICENSE
+    elif "Restricted License" in text:
+        license_name = "Mixkit Stock Video Restricted License"
+    else:
+        license_name = "desconhecida (ver página)"
+    title_m = re.search(r"<title>([^<|]+)", html or "")
+    title = (title_m.group(1).strip() if title_m else f"Mixkit vídeo {item_id}")
+    title = re.sub(r"\s*-\s*Free Stock Video.*$", "", title).strip()
+    dims = [(int(w), int(h)) for w, h in
+            re.findall(r"\b(\d{3,4})x(\d{3,4})\b", text)]
+    width, height = max(dims, key=lambda d: d[0] * d[1]) if dims else (None, None)
+    dur_m = re.search(r"Duration[^0-9]*(\d+):(\d{2})", text)
+    duration = int(dur_m.group(1)) * 60 + int(dur_m.group(2)) if dur_m else None
+    mp4s = re.findall(r"https://assets\.mixkit\.co/videos/%s/[^\"\' ]+\.mp4"
+                      % item_id, html or "")
+    # prefere a maior resolução nomeada no arquivo (ex.: -1080.mp4 > -720.mp4)
+    def _res(u):
+        r = re.search(r"-(\d+)\.mp4$", u)
+        return int(r.group(1)) if r else 0
+    url = max(mp4s, key=_res) if mp4s else ""
+    thumb_m = re.search(
+        r"https://assets\.mixkit\.co/videos/%s/[^\"\' ]+\.jpg" % item_id,
+        html or "")
+    return {"title": title, "url": url,
+            "thumb": thumb_m.group(0) if thumb_m else "",
+            "license": license_name, "creator": "Mixkit (Envato)",
+            "source": "Mixkit", "page": page_url,
+            "duration": duration, "width": width, "height": height,
+            "mime": "video/mp4", "kind": "video",
+            "attribution_required": False,
+            "license_url": MIXKIT_LICENSE_URL}
+
+def _mixkit_registry_path():
+    return config.DATA_DIR / "mixkit_registry.json"
+
+def _mixkit_registry() -> list:
+    path = _mixkit_registry_path()
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+    return []
+
+def register_mixkit_item(page_url: str, html: str = None) -> dict:
+    """Registra UM item Mixkit escolhido manualmente (sem scraping em massa).
+
+    Lê a página pública do item (uma requisição), confere a licença e só
+    aceita Free License; Restricted/desconhecida é rejeitada com motivo.
+    O item registrado passa a aparecer em ``search("video", ...)``.
+    """
+    if html is None:
+        r = _client.get(page_url, timeout=30)
+        r.raise_for_status()
+        html = r.text
+    item = parse_mixkit_item(html, page_url)
+    if item["license"] != MIXKIT_FREE_LICENSE:
+        raise ValueError(
+            f"Item Mixkit rejeitado: licença '{item['license']}' não permite "
+            "uso comercial/YouTube monetizado (só Free License entra)")
+    if not item["url"]:
+        raise ValueError("Item Mixkit sem URL de vídeo direta na página")
+    item["registered_at"] = int(time.time())
+    registry = [i for i in _mixkit_registry() if i.get("page") != page_url]
+    registry.append(item)
+    path = _mixkit_registry_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(registry, ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+    return item
+
+def _mixkit(query, limit, media="video"):
+    """Candidatos Mixkit já registrados (escolhidos um a um, licença Free).
+
+    Não busca no site: sem API oficial e com proibição de scraping em
+    massa, a descoberta é manual via ``mixkit_browse_url`` + registro.
+    """
+    if media != "video":
+        return []
+    terms = [t for t in re.findall(r"[a-z0-9]+", (query or "").lower())
+             if len(t) > 2]
+    out = []
+    for item in _mixkit_registry():
+        if item.get("license") != MIXKIT_FREE_LICENSE:
+            continue
+        hay = f"{item.get('title','')} {item.get('page','')}".lower()
+        if terms and not any(t in hay for t in terms):
+            continue
+        out.append(dict(item))
+    return out[:limit]
+
 def search(media: str, query: str, limit: int = 8):
     """Busca em todas as fontes disponíveis; falha de uma não derruba as outras."""
     results, errors = [], []
@@ -291,7 +423,8 @@ def search(media: str, query: str, limit: int = 8):
                    lambda: _nasa(query, limit, "video"),
                    lambda: _archive(query, limit, "video"),
                    lambda: _pexels(query, limit, "video"),
-                   lambda: _pixabay(query, limit, "video")]
+                   lambda: _pixabay(query, limit, "video"),
+                   lambda: _mixkit(query, limit, "video")]
     elif media == "audio":
         sources = [lambda: _openverse("audio", query, limit)]
     else:
@@ -322,7 +455,12 @@ def search(media: str, query: str, limit: int = 8):
     return {"query": query, "type": media, "results": unique[:limit * 2],
             "errors": errors,
             "keys_configured": {"pexels": bool(os.getenv("PEXELS_API_KEY")),
-                                "pixabay": bool(os.getenv("PIXABAY_API_KEY"))}}
+                                "pixabay": bool(os.getenv("PIXABAY_API_KEY"))},
+            "manual_sources": {"mixkit": {
+                "browse_url": mixkit_browse_url(query),
+                "registered_items": len(_mixkit_registry()),
+                "note": "sem API oficial; item escolhido um a um, "
+                        "só Free License (comercial/YouTube)"}}}
 
 def validate_public_url(url: str):
     """Só http/https público (proteção SSRF básica p/ download de banco)."""

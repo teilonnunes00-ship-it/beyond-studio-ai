@@ -64,8 +64,13 @@ VIDEO_MIN_RELEVANCE = 0.34       # fidelidade ao conteúdo da cena
 VIDEO_PREFERENCE_MARGIN = 0.35
 MEDIA_POLICY = {
     "preference": "video > imagem (decisão do Teilon, 17 dez 2026)",
-    "cascade": ["vídeo do banco do Drive", "vídeo de banco externo "
-                "gratuito com licença registrada", "imagem do Drive "
+    # Regra do Teilon (17 dez 2026): take de VÍDEO nunca vem do banco do
+    # Drive — externos primeiro (Mixkit/Pixabay/NASA/Archive/Wikimedia).
+    # O Drive é a fonte das IMAGENS geradas dele (imagem parada, Drive 1º).
+    "video_source": "bancos externos; nunca MP4 do Drive",
+    "image_source": "Drive do Teilon primeiro",
+    "cascade": ["vídeo de banco externo gratuito com licença "
+                "registrada (nunca do Drive)", "imagem do Drive "
                 "(Ken Burns)", "imagem externa (Ken Burns)",
                 "gerar IA só no que faltar"],
     "video_gate": {
@@ -248,9 +253,12 @@ def _license_ok(license_name: str) -> bool:
         return False
     if "by-nc" in lic or "by-nd" in lic or "noncommercial" in lic:
         return False
+    if "restricted" in lic:  # ex.: Mixkit Restricted = só uso pessoal
+        return False
     return any(k in lic for k in (
         "dominio publico", "public domain", "cc0", "cc by", "cc-by",
-        "pixabay", "pexels", "nasa", "propria", "drive do teilon"))
+        "pixabay", "pexels", "nasa", "propria", "drive do teilon",
+        "mixkit stock video free"))
 
 
 _VIDEO_EXTS = (".mp4", ".webm", ".ogv", ".mov", ".m4v")
@@ -299,11 +307,11 @@ def score_candidate(candidate: dict, terms: str, material_type: str,
     score = 0.55 * relevance + 0.20  # licença válida já é pré-requisito
     source = candidate.get("source", "")
     narration_words = set(re.findall(r"[a-z0-9]+", _norm(narration)))
-    if candidate.get("drive_bank"):
-        score += 0.25  # banco oficial do Teilon vem primeiro na fonte
+    if candidate.get("drive_bank") and candidate_kind(candidate) == "image":
+        score += 0.25  # imagem do Drive primeiro; vídeo do Drive não entra
     elif source == "NASA" and narration_words & _SPACE_WORDS:
         score += 0.15
-    elif source in ("Pixabay", "Pexels", "Wikimedia Commons"):
+    elif source in ("Pixabay", "Pexels", "Wikimedia Commons", "Mixkit"):
         score += 0.05
     if candidate_kind(candidate) == "video":
         score += 0.05  # take com movimento > imagem parada (17 dez 2026)
@@ -533,11 +541,11 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
             scene["decision"] = "buscar_banco"
             counts["buscar_banco"] += 1
         else:
-            # Cascata vídeo>imagem (17 dez 2026), Drive primeiro em cada
-            # tipo: vídeo Drive -> vídeo externo gratuito -> imagem
-            # Drive (Ken Burns) -> imagem externa (Ken Burns) -> IA.
+            # Cascata vídeo>imagem (17 dez 2026) + regra de fonte:
+            # take de vídeo SÓ de banco externo (nunca MP4 do Drive);
+            # imagem parada Drive primeiro -> imagem externa -> IA.
             drive_ranked, drive_note = [], ""
-            if use_drive_bank:  # imagens e clipes de vídeo do banco
+            if use_drive_bank:  # só IMAGENS do banco (vídeo do Drive fora)
                 try:
                     if drive_search_fn is None:
                         from . import drive_bank
@@ -554,9 +562,13 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                             f"{found_drive['rejected_format']} item(ns) do "
                             f"Drive recusado(s) pelo formato (não combina "
                             f"com vídeo {aspect})")
+                    drive_images = [c for c in found_drive.get("results", [])
+                                    if candidate_kind(c) == "image"]
+                    scene["drive_bank"]["videos_ignored"] = (
+                        len(found_drive.get("results", []))
+                        - len(drive_images))
                     drive_ranked = _rank_pool(
-                        found_drive.get("results", []), terms,
-                        material_type, narration, aspect)
+                        drive_images, terms, material_type, narration, aspect)
                 except Exception as e:  # Drive fora não derruba o plano
                     scene["drive_bank"] = {"error": str(e)[:160]}
             pools, bank_errors = [drive_ranked], []
@@ -593,27 +605,23 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                 return None
 
             chosen, chosen_from = None, ""
-            # 1) take de vídeo fiel do Drive (banco oficial primeiro)
-            chosen = _best(drive_ranked, "video", eligible_only=True)
-            chosen_from = "banco do Drive do Teilon"
+            # 1) take de vídeo fiel de banco externo gratuito (nunca do
+            # Drive) — salvo se a imagem do Drive já conhecida for muito
+            # melhor que o take (margem de preferência)
+            ext_video = _external("video")
+            candidate = _best(ext_video, "video", eligible_only=True)
+            drive_image = _best(drive_ranked, "image")
+            if candidate is not None and (
+                    drive_image is None or candidate["score"]
+                    >= drive_image["score"] - VIDEO_PREFERENCE_MARGIN):
+                chosen = candidate
+                chosen_from = "banco externo gratuito"
             if chosen is None:
-                # 2) take de vídeo fiel de banco externo gratuito —
-                # salvo se a imagem do Drive já conhecida for muito
-                # melhor que o take (margem de preferência)
-                ext_video = _external("video")
-                candidate = _best(ext_video, "video", eligible_only=True)
-                drive_image = _best(drive_ranked, "image")
-                if candidate is not None and (
-                        drive_image is None or candidate["score"]
-                        >= drive_image["score"] - VIDEO_PREFERENCE_MARGIN):
-                    chosen = candidate
-                    chosen_from = "banco externo gratuito"
-            if chosen is None:
-                # 3) fallback: imagem do Drive com Ken Burns
+                # 2) fallback: imagem do Drive com Ken Burns
                 chosen = _best(drive_ranked, "image")
                 chosen_from = "banco do Drive do Teilon"
             if chosen is None:
-                # 4) fallback: imagem externa com Ken Burns
+                # 3) fallback: imagem externa com Ken Burns
                 ext_image = _external("image")
                 chosen = _best(ext_image, "image")
                 chosen_from = "banco externo gratuito"

@@ -1,18 +1,17 @@
 # Banco Drive do Teilon — pasta "Banco de imagens"
 
-Fonte oficial de imagens e takes de vídeo do Beyond Studio AI (decisão do Teilon,
+Fonte oficial de IMAGENS do Beyond Studio AI (decisão do Teilon,
 14 dez 2026): a pasta **"Banco de imagens"** do Google Drive dele
 (60 imagens espaciais JPG 1920×1080 16:9 na conexão, Cena 01–60, e
 crescendo com o tempo).
 
 ## Regras
-1. **Primeiro o Drive em cada tipo de material**, depois bancos
-   externos (NASA, Pixabay, Wikimedia, Openverse, Internet Archive),
-   IA só no que faltar. Preferência por vídeo (17 dez 2026): take de
-   vídeo fiel da pasta vem antes da imagem parada; sem vídeo fiel na
-   pasta, o diretor visual tenta vídeo externo gratuito antes de cair
-   para imagem (Ken Burns) — cascata completa em
-   `docs/BEYOND_VISUAL_AI.md`.
+1. **Imagem parada: primeiro o Drive**, depois bancos externos,
+   IA só no que faltar. **Take de vídeo: nunca do Drive** (regra do
+   Teilon, 17 dez 2026) — vídeo só de bancos externos (Mixkit,
+   Pixabay, NASA, Internet Archive, Wikimedia), com preferência por
+   take fiel antes da imagem parada; MP4 da pasta é ignorado pelo
+   diretor visual. Cascata completa em `docs/BEYOND_VISUAL_AI.md`.
 2. **Filtro de formato rígido**: a proporção da imagem precisa combinar
    com a do vídeo — 16:9 só em vídeo 16:9, 9:16 só em 9:16, 1:1 em 1:1
    (tolerância de 6%). Imagem quadrada com ≥720px no menor lado pode
@@ -23,7 +22,7 @@ crescendo com o tempo).
 3. **A pasta cresce sozinha**: o catálogo (só metadados: nome, tags do
    nome descritivo, dimensões, proporção) é relistado com cache curto
    (5 min) ou via `POST /api/drive-bank/sync`. Imagem nova entra sem
-   recadastro. Só o material escolhido é baixado, sob demanda. Imagens e clipes de vídeo da pasta entram no catálogo (14 dez 2026, noite: 90 imagens + 20 clipes); o clipe de vídeo fiel é preferido à imagem parada (17 dez 2026, com portão de formato rígido 6%/resolução/duração mínima/relevância no diretor visual), e o filtro de formato vale igual para vídeo.
+   recadastro. Só o material escolhido é baixado, sob demanda. Imagens da pasta entram no catálogo e são a fonte oficial de imagem parada; clipes MP4 da pasta não são usados como take (regra de 17 dez 2026).
 4. Origem sempre registrada: fonte "Drive do Teilon (Banco de
    imagens)", licença "Própria (Drive do Teilon)", autor Teilon,
    página do arquivo.

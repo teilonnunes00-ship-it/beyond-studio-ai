@@ -154,15 +154,29 @@ class TestVideoPreference(unittest.TestCase):
                 "results": drive_results, "rejected_format": 0,
                 "catalog_items": len(drive_results), "sync_error": None})
 
-    def test_video_drive_vence_imagem_drive(self):
+    def test_video_do_drive_nunca_e_usado(self):
+        # regra do Teilon (17 dez 2026): take de vídeo nunca vem do
+        # Drive; sem take externo fiel, fica a imagem do Drive
         plan = self._plan(
             [_cand("Jupiter planet", "img1", drive=True),
              _cand("Jupiter planet take", "vid1", kind="video",
                    duration=8.0, drive=True)],
             {"video": [], "image": []})
         scene = plan["scenes"][0]
-        self.assertEqual(scene["chosen"]["kind"], "video")
+        self.assertEqual(scene["chosen"]["kind"], "image")
         self.assertTrue(scene["chosen"]["drive_bank"])
+        self.assertEqual(scene["drive_bank"]["videos_ignored"], 1)
+        self.assertIn("nunca", plan["media_policy"]["video_source"])
+        # com take externo fiel, ele vence mesmo havendo vídeo no Drive
+        plan = self._plan(
+            [_cand("Jupiter planet take", "vid1", kind="video",
+                   duration=8.0, drive=True)],
+            {"video": [_cand("Jupiter planet rotating", "https://x/j.mp4",
+                             kind="video", duration=10.0)],
+             "image": []})
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["chosen"]["kind"], "video")
+        self.assertFalse(scene["chosen"]["drive_bank"])
         self.assertTrue(scene["chosen"]["video_eligible"])
         self.assertIn("movimento do próprio clipe",
                       scene["framing"]["movement"])
