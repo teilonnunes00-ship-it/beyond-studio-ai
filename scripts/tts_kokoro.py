@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VOICE_MAP = [("michael", "am_michael"), ("en_us", "am_michael"),
+VOICE_MAP = [("feminino", "af_heart"), ("af_heart", "af_heart"),
+             ("af_bella", "af_bella"), ("michael", "am_michael"), ("en_us", "am_michael"),
              ("en-us", "am_michael"), ("english", "am_michael"),
              ("feminin", "pf_dora"), ("lia", "pf_dora"), ("dora", "pf_dora"),
              ("brasa", "pm_santa"), ("grave", "pm_santa"), ("santa", "pm_santa")]

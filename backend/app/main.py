@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, supervisor, visual_ai, visual_audit, voice_humanize, youtube_analytics
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, supervisor, visual_ai, visual_audit, voice, voice_humanize, youtube_analytics
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -292,6 +292,12 @@ def supervisor_status(user=Depends(guarded_user)):
     """Regras de prevenção aprendidas de erros recorrentes."""
     return {"enabled": supervisor.normalize_options()["enabled"],
             "recurring_rules": supervisor.recurring_rules()}
+
+@app.get("/api/voice/capabilities")
+def voice_capabilities(user=Depends(guarded_user)):
+    """Voz (voice.py): preset emocional limpa opt-in — limpeza de ruído
+    mensurável + emoção por clima; padrão Kokoro original."""
+    return voice.capabilities()
 
 @app.get("/api/retention/capabilities")
 def retention_capabilities(user=Depends(guarded_user)):

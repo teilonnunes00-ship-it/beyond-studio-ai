@@ -496,7 +496,16 @@ def _tts_voice(scene, duration, out_path):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
     if r.returncode != 0 or not narration.exists():
         return None  # degrada p/ só trilha; QC registra ausência de voz
-    if config.VOICE_HUMANIZE > 0:
+    if getattr(config, "VOICE_PRESET", ""):
+        try:
+            from . import voice as _voice
+            if _voice.is_preset(config.VOICE_PRESET):
+                _voice.apply_preset_file(
+                    narration, text=text,
+                    mood=scene.get("music_mood") or "documentario_neutro")
+        except Exception:
+            pass  # preset é melhoria: nunca derruba a produção
+    elif config.VOICE_HUMANIZE > 0:
         try:
             from . import voice_humanize
             voice_humanize.humanize_file(

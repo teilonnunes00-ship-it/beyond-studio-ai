@@ -55,6 +55,13 @@ try:
     VOICE_HUMANIZE = float(os.getenv("BEYOND_VOICE_HUMANIZE", "0"))
 except ValueError:
     VOICE_HUMANIZE = 0.0
+# Preset de voz "emocional limpa" (16 dez 2026, pedido do Teilon:
+# menos ruído + emoção estilo ElevenLabs, equivalente aberto em CPU).
+# OPT-IN: padrão vazio = Kokoro original até ele aprovar ouvindo o A/B.
+VOICE_PRESET = os.getenv("BEYOND_VOICE_PRESET", "").strip().lower()
+# Narrador selecionável por produção: "masculino" (am_michael, atual) ou
+# "feminino" (af_heart). Padrão masculino até o Teilon aprovar ouvindo.
+VOICE_NARRATOR = os.getenv("BEYOND_VOICE_NARRATOR", "masculino").strip().lower()
 STOCK_BACKGROUND = os.getenv("BEYOND_STOCK_BG", "") == "1"
 # Decisão do Teilon (14 dez 2026): o estúdio é SÓ VÍDEO NARRADO
 # (documentário/narração). O sistema de personagem (ficha, continuidade,

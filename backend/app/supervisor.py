@@ -63,6 +63,8 @@ DEFAULTS = {
     "caption_min_ratio": 0.85,    # % palavras casadas com a voz
     "lufs_min": -18.0, "lufs_max": -12.0,
     "music_voice_gap_max_db": 12.0,   # música no máximo 12 dB sob a voz
+    "voice_noise_floor_max_db": -45.0,  # piso de ruído da narração
+    "voice_snr_min_db": 25.0,           # SNR mínimo da narração
     "retention_qc_min": 70,
     "caption_zone_top": 0.82,     # overlay termina acima de 82% da altura
     "duration_tolerance": 0.05,
@@ -316,6 +318,31 @@ def check_audio(lufs=None, music_rms_db=None, voice_rms_db=None,
     return issues
 
 
+def check_voice(voice_report, opts=None):
+    """Narração: piso de ruído/SNR medidos (preset emocional limpa ou
+    voz original). Ruído alto = escalação com opção de aplicar o preset."""
+    opts = normalize_options(opts)
+    if not voice_report:
+        return []
+    after = voice_report.get("after") or voice_report
+    issues = []
+    floor = after.get("noise_floor_db")
+    snr = after.get("snr_db")
+    if floor is not None and floor > opts["voice_noise_floor_max_db"]:
+        issues.append(_issue(
+            "melodia", "voz_ruidosa", "alto",
+            f"piso de ruído da narração {floor:.1f} dB acima do teto "
+            f"{opts['voice_noise_floor_max_db']:.0f} dB",
+            {"noise_floor_db": floor, "snr_db": snr}))
+    if snr is not None and snr < opts["voice_snr_min_db"]:
+        issues.append(_issue(
+            "melodia", "voz_snr_baixo", "alto",
+            f"SNR da narração {snr:.1f} dB abaixo do mínimo "
+            f"{opts['voice_snr_min_db']:.0f} dB",
+            {"snr_db": snr, "noise_floor_db": floor}))
+    return issues
+
+
 def check_credits(credits, used=None, opts=None):
     """Crédito completo: autor, licença e origem de cada item usado."""
     issues, fixes = [], []
@@ -557,6 +584,9 @@ class Supervisor:
                     context.get("lufs"), context.get("music_rms_db"),
                     context.get("voice_rms_db"),
                     context.get("has_audio", True), self.opts)))
+            if context.get("voice_report"):
+                checks.append(("voz", check_voice(
+                    context["voice_report"], self.opts)))
             if "credits" in context or "credits_used" in context:
                 cr_issues, _ = check_credits(
                     context.get("credits"), context.get("credits_used"),
