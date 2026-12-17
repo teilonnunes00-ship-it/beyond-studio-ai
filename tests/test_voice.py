@@ -1,5 +1,15 @@
-"""Preset de voz emocional limpa: limpeza mensurável + emoção por clima."""
+"""Preset de voz emocional limpa: limpeza mensurável + emoção por clima.
+
+Decisão de 17 dez 2026: v2 aprovada virou padrão (masculino emocional
+p/ ciência, feminina af_heart p/ mistério/emoção); Kokoro original só
+com pedido explícito.
+"""
+import json
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -104,11 +114,105 @@ class TestVoice(unittest.TestCase):
         assert len(y) < len(x) - SR * 0.3
         assert len(y) > len(x) - SR * 0.7  # respiro mantido
 
-    def test_padrao_continua_original(self):
+    def test_padrao_e_preset_v2_aprovado(self):
         from backend.app import config
-        assert config.VOICE_PRESET == ""  # opt-in até o Teilon aprovar
+        # padrão aprovado em 17 dez 2026 (sem env de produção pedindo
+        # outra coisa); original só com pedido explícito
+        assert voice.resolve_preset(None) == "emocional_limpa"
+        assert voice.resolve_preset("") == "emocional_limpa"
+        assert voice.resolve_preset("emocional_limpa_v2") == "emocional_limpa"
+        assert voice.resolve_preset("original") == "original"
+        assert voice.is_original("kokoro_original")
+        assert config.VOICE_PRESET in ("emocional_limpa", "original")
         caps = voice.capabilities()
-        assert "Kokoro original" in caps["default"]
+        assert "v2" in caps["default"] and "17 dez 2026" in caps["default"]
+        assert caps["preset_version"] == "v2"
+
+    def test_narrador_por_clima_e_pedido_explicito(self):
+        ciencia = voice.choose_narrator(mood="epico_espacial")
+        assert ciencia["narrator"] == "masculino"
+        assert ciencia["kokoro_voice"] == "am_michael"
+        assert ciencia["scene_voice"] == "en_us_michael"
+        misterio = voice.choose_narrator(mood="misterioso")
+        assert misterio["narrator"] == "feminino"
+        assert misterio["kokoro_voice"] == "af_heart"
+        emocao = voice.choose_narrator(mood="triste_emocional",
+                                       language="pt")
+        assert emocao["kokoro_voice"] == "pf_dora"
+        # pedido explícito vence o clima
+        forcado = voice.choose_narrator(mood="misterioso",
+                                        requested="masculino")
+        assert forcado["narrator"] == "masculino"
+        assert voice.normalize_narrator("") == "auto"
+        assert voice.normalize_narrator("af_heart") == "feminino"
+
+
+class TestEnginesVoiceDefault(unittest.TestCase):
+    """Pipeline de voz: padrão v2, original explícito intacto."""
+
+    def _fake_tts(self, tmp):
+        script = Path(tmp) / "fake_tts.py"
+        script.write_text(
+            "import sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, %r)\n"
+            "import numpy as np\n"
+            "from backend.app.voice_humanize import write_wav\n"
+            "text_file, out_file, voice = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+            "Path(out_file + '.voice').write_text(voice)\n"
+            "t = np.arange(24000 * 3) / 24000\n"
+            "x = (0.3 * np.sin(2 * np.pi * 140 * t)).astype('float32')\n"
+            "write_wav(out_file, x, 24000)\n"
+            % str(Path(__file__).resolve().parents[1]),
+            encoding="utf-8")
+        return f"{sys.executable} {script} {{text_file}} {{out_file}} {{voice}} {{duration}}"
+
+    def _run(self, scene, preset_env="emocional_limpa",
+             narrator_env="auto"):
+        from backend.app import config, engines
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / "scene_000.wav"
+        with patch.object(config, "TTS_COMMAND", self._fake_tts(tmp.name)), \
+             patch.object(config, "VOICE_PRESET", preset_env), \
+             patch.object(config, "VOICE_NARRATOR", narrator_env), \
+             patch.object(config, "VOICE_HUMANIZE", 0.0):
+            narration = engines._tts_voice(scene, 3.0, out)
+        assert narration is not None and narration.exists()
+        report = json.loads(
+            (Path(tmp.name) / "scene_000_voice_report.json")
+            .read_text(encoding="utf-8"))
+        used_voice = Path(str(narration) + ".voice").read_text()
+        return narration, report, used_voice
+
+    def test_ciencia_masculino_emocional_por_padrao(self):
+        _n, report, used = self._run(
+            {"narration": "Jupiter is the largest planet.",
+             "voice": "en_us_michael", "music_mood": "epico_espacial"})
+        assert used == "en_us_michael"
+        assert report["preset"] == "emocional_limpa"
+        assert report["preset_version"] == "v2"
+        assert report["narrator"]["narrator"] == "masculino"
+        assert report["after"]["snr_db"] is not None  # supervisor valida
+
+    def test_misterio_feminina_af_heart_por_padrao(self):
+        _n, report, used = self._run(
+            {"narration": "The signal vanished. Nobody answered.",
+             "voice": "en_us_michael", "music_mood": "misterioso"})
+        assert used == "af_heart"
+        assert report["narrator"]["narrator"] == "feminino"
+
+    def test_original_explicito_sem_processamento(self):
+        from backend.app.voice_humanize import read_wav
+        narration, report, used = self._run(
+            {"narration": "Jupiter is the largest planet.",
+             "voice": "en_us_michael", "music_mood": "misterioso",
+             "voice_preset": "original", "narrator": "masculino"})
+        assert used == "en_us_michael"
+        assert report["preset"] == "original"
+        assert report["noise_reduction_db"] == 0.0
+        data, sr = read_wav(narration)
+        assert len(data) == 24000 * 3  # amostras intactas, sem preset
 
 
 if __name__ == "__main__":

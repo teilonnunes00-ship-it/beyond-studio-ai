@@ -271,6 +271,21 @@ def assemble(pid, prod):
     english = len(_re.findall(r"\b(the|and|you|earth|sun|minutes|would)\b",
                               text_all)) >= 5
     bible = db.loads(prod.get("bible_json"), {}) or {}
+    # Narrador da produção (preset v2 aprovado em 17 dez 2026): o plano
+    # de áudio da bíblia manda; sem ele, clima/config decidem uma vez só
+    # p/ o vídeo inteiro — nunca alterna cena a cena.
+    from . import orchestra as _orchestra, voice as _voice
+    _audio_plan = bible.get("audio_plan") or {}
+    _narrator_plan = _audio_plan.get("narrator") or {}
+    narrator_choice = _voice.choose_narrator(
+        mood=_narrator_plan.get("mood")
+        or _orchestra.classify_mood(text_all, scenes)["mood"],
+        requested=_narrator_plan.get("narrator")
+        or getattr(config, "VOICE_NARRATOR", "auto"),
+        language="en" if english else "pt")
+    voice_preset = _voice.resolve_preset(
+        _audio_plan.get("voice_preset",
+                        getattr(config, "VOICE_PRESET", None)))
     cine_opts = cinematic.normalize_options(bible.get("cinematic"))
     trans_plan = cinematic.transition_plan(scenes, cine_opts)
     # Diretor de efeitos: preset+intensidade por clima da cena
@@ -330,7 +345,10 @@ def assemble(pid, prod):
                     "-af", audio_chain] + encode + [str(out)]
         else:
             scene_audio = dict(s)
-            scene_audio["voice"] = "en_us_michael" if english else "narrador_ptbr"
+            scene_audio["voice"] = narrator_choice["scene_voice"]
+            scene_audio["narrator"] = narrator_choice["narrator"]
+            scene_audio["voice_preset"] = voice_preset
+            scene_audio["language"] = "en" if english else "pt"
             audio, _voice = make_audio(
                 scene_audio, dur, workdir / f"scene_{s['idx']:03d}_audio.wav")
             cmd += ["-i", str(audio), "-filter_complex", graph,
@@ -530,6 +548,23 @@ def make_srt(scenes):
         t += dur
     return "\n".join(out)
 
+def _worst_voice_report(workdir):
+    """Pior relatório de voz das cenas (menor SNR) p/ o supervisor
+    validar ruído/SNR da produção inteira. None sem relatórios."""
+    reports = []
+    for path in sorted(Path(workdir).glob("scene_*_voice_report.json")):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (report.get("after") or {}).get("snr_db") is not None:
+            reports.append(report)
+    if not reports:
+        return None
+    worst = min(reports, key=lambda r: r["after"]["snr_db"])
+    return {**worst, "scenes_measured": len(reports)}
+
+
 def quality_control(pid, prod, output: Path):
     scenes = db.q("SELECT * FROM scenes WHERE production_id=? ORDER BY idx", (pid,))
     issues, critical = [], []
@@ -578,6 +613,7 @@ def quality_control(pid, prod, output: Path):
         "transitions": bible.get("transition_director"),
         "retention_qc": ret_plan["qc"],
         "has_audio": has_audio,
+        "voice_report": _worst_voice_report(workdir),
         "audio_agent_report": audio_report,
         "output_path": str(output),
     })

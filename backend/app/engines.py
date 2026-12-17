@@ -481,41 +481,77 @@ def _run(cmd):
     return r
 
 def _tts_voice(scene, duration, out_path):
-    """Narração via TTS_COMMAND, voz original sem processamento por
-    padrão. Humanização só com BEYOND_VOICE_HUMANIZE>0 (opção explícita).
-    None se sem TTS/falha."""
+    """Narração via TTS_COMMAND com o preset emocional limpa v2 por
+    padrão (aprovado pelo Teilon em 17 dez 2026): narrador masculino
+    emocional p/ ciência, narradora feminina (af_heart) p/
+    mistério/emoção. Kokoro original só com pedido explícito
+    (voice_preset="original" na cena ou BEYOND_VOICE_PRESET=original),
+    sem processamento. Grava <cena>_voice_report.json p/ o supervisor
+    validar ruído/SNR. None se sem TTS/falha."""
     text = (scene.get("dialogue") or scene.get("narration") or "").strip()
     if not (config.TTS_COMMAND and text):
         return None
     # entrada do TTS normalizada (número por extenso, sigla fonética,
     # travessão sem pausa longa) — roteiro/legenda não mudam
-    from . import voice as _voice_norm
-    text = _voice_norm.normalize_text_for_tts(text)
+    from . import voice as _voice
+    text = _voice.normalize_text_for_tts(text)
+    preset = _voice.resolve_preset(
+        scene.get("voice_preset", getattr(config, "VOICE_PRESET", None)))
+    voice_id = scene.get("voice") or "narrador_ptbr"
+    narrator_choice = None
+    # Só a voz padrão do narrador segue a política auto/clima; voz
+    # explícita de personagem/cena (ex.: pf_dora, brasa) fica intacta.
+    if voice_id in ("narrador_ptbr", "en_us_michael") \
+            and not scene.get("voice_explicit"):
+        language = scene.get("language") or (
+            "en" if voice_id == "en_us_michael" else "pt")
+        narrator_choice = _voice.choose_narrator(
+            mood=scene.get("music_mood"),
+            requested=scene.get("narrator",
+                                getattr(config, "VOICE_NARRATOR", "auto")),
+            language=language)
+        voice_id = narrator_choice["scene_voice"]
     txt = out_path.with_suffix(".txt")
     txt.write_text(text, encoding="utf-8")
     narration = out_path.with_name(out_path.stem + "_voice.wav")
     cmd = config.TTS_COMMAND.format(text_file=str(txt), out_file=str(narration),
-                                    voice=scene.get("voice", "narrador_ptbr"),
-                                    duration=duration)
+                                    voice=voice_id, duration=duration)
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
     if r.returncode != 0 or not narration.exists():
         return None  # degrada p/ só trilha; QC registra ausência de voz
-    if getattr(config, "VOICE_PRESET", ""):
-        try:
-            from . import voice as _voice
-            if _voice.is_preset(config.VOICE_PRESET):
-                _voice.apply_preset_file(
-                    narration, text=text,
-                    mood=scene.get("music_mood") or "documentario_neutro")
-        except Exception:
-            pass  # preset é melhoria: nunca derruba a produção
-    elif config.VOICE_HUMANIZE > 0:
-        try:
+    if narrator_choice is None:
+        narrator_choice = {"narrator": (
+            "feminino" if voice_id in ("af_heart", "pf_dora")
+            else "masculino" if voice_id in (
+                "en_us_michael", "am_michael", "narrador_ptbr", "pm_alex")
+            else None), "scene_voice": voice_id}
+    report = {"preset": preset, "voice": voice_id,
+              "narrator": narrator_choice}
+    try:
+        if preset == _voice.PRESET:
+            report.update(_voice.apply_preset_file(
+                narration, text=text,
+                mood=scene.get("music_mood") or "documentario_neutro"))
+        elif config.VOICE_HUMANIZE > 0:
+            # humanização legada: só junto do original explícito
             from . import voice_humanize
             voice_humanize.humanize_file(
                 narration, amount=config.VOICE_HUMANIZE, text=text)
-        except Exception:
-            pass  # humanização é enfeite: nunca derruba a produção
+            report["humanize_amount"] = config.VOICE_HUMANIZE
+        if "after" not in report:
+            # original também é medido: supervisor valida ruído/SNR igual
+            from .voice_humanize import read_wav
+            data, sr = read_wav(narration)
+            measured = _voice.measure(data, sr)
+            report.update({"before": measured, "after": measured,
+                           "noise_reduction_db": 0.0, "snr_gain_db": 0.0})
+    except Exception:
+        pass  # preset/medição é melhoria: nunca derruba a produção
+    try:
+        narration.with_name(out_path.stem + "_voice_report.json").write_text(
+            json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
     return narration
 
 _MUSIC_COMMAND_FAILED = False  # disjuntor: 1 falha = orquestra no resto

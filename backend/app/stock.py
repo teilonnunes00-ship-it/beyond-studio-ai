@@ -63,6 +63,7 @@ def _openverse(kind, query, limit):
                     "license": f"CC {item.get('license','').upper()} {item.get('license_version','')}".strip(),
                     "creator": item.get("creator") or "desconhecido",
                     "source": f"Openverse/{item.get('provider','')}",
+                    "width": item.get("width"), "height": item.get("height"),
                     "page": item.get("foreign_landing_url") or ""})
     return out
 
@@ -137,6 +138,7 @@ def _pexels(query, limit, media="video"):
             out.append({"title": p.get("alt") or query, "url": p["src"]["large"],
                         "thumb": p["src"]["medium"], "license": "Pexels License",
                         "creator": p.get("photographer", ""), "source": "Pexels",
+                        "width": p.get("width"), "height": p.get("height"),
                         "page": p.get("url", "")})
     return out
 
@@ -166,6 +168,8 @@ def _pixabay(query, limit, media="video"):
                         "thumb": hit.get("webformatURL", ""),
                         "license": "Pixabay Content License",
                         "creator": hit.get("user", ""), "source": "Pixabay",
+                        "width": hit.get("imageWidth"),
+                        "height": hit.get("imageHeight"),
                         "page": hit.get("pageURL", "")})
     return out
 
@@ -306,6 +310,7 @@ def search(media: str, query: str, limit: int = 8):
     # deduplica por URL e, em vídeo, prioriza mp4 e maior resolução
     seen, unique = set(), []
     for item in results:
+        item.setdefault("kind", media)
         key = (item.get("url") or "").split("?")[0].lower()
         if key and key not in seen:
             seen.add(key)

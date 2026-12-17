@@ -28,11 +28,26 @@ Recebe a narração/roteiro e identifica o conteúdo de cada trecho.
   (ex.: zoom lento/Ken Burns, movimento do clipe).
 
 ### Etapa 3 — Busca e geração de materiais
-- **Bancos de mídia:** NASA, Pixabay, Wikimedia Commons, Openverse e
-  Internet Archive (Pexels quando a emissão de chaves reabrir).
-  Priorizar fontes confiáveis e material relevante; verificar licença
-  e atribuição; **registrar a origem de cada material** (fonte, autor,
-  licença, página). Não gerar por IA o que o banco já resolve bem.
+- **Preferência por vídeo (decisão do Teilon, 17 dez 2026):** pequenos
+  takes de vídeo dos bancos antes de imagem parada. Cascata por cena:
+  vídeo do banco do Drive → vídeo de banco externo gratuito → imagem
+  do Drive → imagem externa (imagem sempre com Ken Burns) → IA só no
+  que faltar. O take só é preferido se passar no portão de fidelidade/
+  qualidade (`visual_ai.video_gate`): licença comercial registrada,
+  relevância mínima ao conteúdo da cena, formato rígido do vídeo
+  (16:9/9:16/1:1 com 6% de tolerância, dimensões conhecidas),
+  resolução mínima (menor lado ≥480px, maior ≥854px) e duração mínima
+  útil (≥3s). Sem take fiel, o fallback é imagem com Ken Burns e o
+  motivo da recusa fica registrado na cena
+  (`media_preference.video_rejected_reasons`). Vídeo fiel também não
+  atropela imagem já conhecida muito melhor (margem de pontuação
+  0,35, ex.: imagem excelente do Drive x take externo fraco).
+- **Bancos de mídia:** Drive do Teilon primeiro em cada tipo; depois
+  NASA, Pixabay, Wikimedia Commons, Openverse e Internet Archive
+  (Pexels quando a emissão de chaves reabrir). Priorizar fontes
+  confiáveis e material relevante; verificar licença e atribuição;
+  **registrar a origem de cada material** (fonte, autor, licença,
+  página). Não gerar por IA o que o banco já resolve bem.
 - **Geração por IA:** FLUX e modelos abertos via ComfyUI, só para a cena
   sem material adequado. Estilo padrão: documentário cinematográfico
   Beyond Curious (brilhante, colorido, alto contraste). Lotes e
@@ -84,7 +99,10 @@ elemento de composição ou ilustração.
     nomeadas (composição, IA, ilustração, animação, vídeo, foto real),
     com o motivo registrado em cada cena;
   - busca de candidatos via `stock.search` (bancos reais), pontuação
-    por relevância/licença/resolução/fonte e escolha do adequado;
+    por relevância/licença/resolução/fonte e escolha do adequado,
+    com preferência vídeo > imagem e portão do take (17 dez 2026;
+    política exposta em `media_policy` do plano e em
+    `GET /api/visual/capabilities`);
   - licença incompatível (NC/ND/desconhecida) é rejeitada;
   - cena sem material adequado → `gerar_ia` com prompt FLUX pronto
     (estilo padrão, prompt negativo, resolução por proporção);

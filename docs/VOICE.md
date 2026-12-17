@@ -2,8 +2,15 @@
 
 Pedido do Teilon (16 dez 2026): voz com menos ruído e toques de emoção,
 igual à atualização do ElevenLabs, com modelos abertos e sem API
-comercial. **Padrão continua Kokoro original** (decisão de 14 dez); o
-preset é opt-in até ele aprovar ouvindo o A/B/C.
+comercial. **Decisão de 17 dez 2026: a v2 corrigida foi APROVADA
+ouvindo o A/B/C e virou o novo padrão** — narrador masculino emocional
+para ciência, narradora feminina (`af_heart`) para mistério/emoção.
+O Kokoro original continua como opção explícita
+(`BEYOND_VOICE_PRESET=original` ou `voice_preset="original"` na
+produção/cena), sem processamento nenhum. O supervisor continua
+validando piso de ruído/SNR do relatório de voz
+(`scene_*_voice_report.json`, pior cena no QC) e o agente de áudio
+continua conferindo fala × roteiro.
 
 ## Filtro ElevenLabs × aberto
 
@@ -34,16 +41,22 @@ Equivalente nosso, em CPU (`backend/app/voice.py`):
 
 ## Narradores
 
-- **Masculino** `am_michael` — atual.
-- **Feminino** `af_heart` — a voz en-US mais natural do Kokoro para
-  documentário (`af_bella` fica como alternativa registrada).
-- Seleção por produção: `BEYOND_VOICE_NARRATOR=masculino|feminino`;
-  preset: `BEYOND_VOICE_PRESET=emocional_limpa`. Padrão inalterado.
+- **Masculino emocional** `am_michael` (pt-BR: `pm_alex`) — ciência,
+  documentário, engenharia, espaço profundo.
+- **Feminino** `af_heart` (pt-BR: `pf_dora`) — mistério/emoção; a voz
+  en-US mais natural do Kokoro para documentário (`af_bella` fica como
+  alternativa registrada).
+- Seleção por produção: `BEYOND_VOICE_NARRATOR=auto|masculino|feminino`
+  (padrão `auto`: o clima dominante da produção decide — misterioso,
+  terror/suspense, triste/emocional e romântico vão de narradora
+  feminina; os demais climas, de narrador masculino — sem alternar no
+  meio do vídeo). Pedido explícito sempre vence o clima.
+- Preset: `BEYOND_VOICE_PRESET=emocional_limpa` é o padrão aprovado;
+  `=original` volta ao Kokoro sem processamento. Humanização legada
+  (`BEYOND_VOICE_HUMANIZE>0`) só roda junto do original explícito.
 
-Recomendação (decisão do Teilon): feminino combina com mistério,
-emoção e temas de origem/vida; masculino com ciência dura, engenharia
-e espaço profundo. Alternar narrador entre vídeos também vira teste de
-retenção no loop dos últimos 10.
+Alternar narrador entre vídeos também vira teste de retenção no loop
+dos últimos 10.
 
 ## A/B/C — abertura da Voyager (mesmo trecho)
 

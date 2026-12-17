@@ -1,11 +1,14 @@
-# AGENTE DE ORQUESTRA — só música de fundo (voz original padrão)
+# AGENTE DE ORQUESTRA — só música de fundo (voz preset v2 padrão)
 
 Pedido do Teilon (13 dez 2026): um agente de orquestra que produza
 melodias livres durante a narração, combinando perfeitamente com o
 conteúdo do vídeo — **nunca música animada num vídeo de terror**.
 Correção dele (14 dez 2026): **manter a voz original** (antes da
 humanização), **sem personagem neste caminho — só narração** — e
-**melhorar só a música de fundo**. Sem GPU, custo US$0.
+**melhorar só a música de fundo**. Sem GPU, custo US$0. Atualização de
+17 dez 2026: o preset de voz emocional limpa v2 foi aprovado e virou o
+padrão da narração (ver `docs/VOICE.md`); a orquestra continua só na
+música de fundo, sem processar a voz.
 
 ## Como funciona
 
@@ -71,12 +74,14 @@ Whoosh de transição discreto (−24 dB, envelope suave, estéreo
 decorrelacionado) em `cinematic.py`; no pale blue dot a música quase
 some (−24 dB relativos).
 
-### 4. Voz original por padrão (humanização é só opção)
-Correção do Teilon (14 dez 2026): a narração volta a ser a **voz
-original do Kokoro, sem nenhum processamento por padrão**
-(`BEYOND_VOICE_HUMANIZE` padrão `0`; plano da API idem). O módulo
-`backend/app/voice_humanize.py` continua existindo apenas como opção
-explícita (`BEYOND_VOICE_HUMANIZE=0.10` liga):
+### 4. Voz: preset emocional limpa v2 por padrão (17 dez 2026)
+A v2 do preset de voz foi aprovada pelo Teilon ouvindo o A/B/C e virou
+o padrão (masculino emocional p/ ciência, feminina `af_heart` p/
+mistério/emoção; detalhe em `docs/VOICE.md`). O Kokoro original volta
+só com pedido explícito (`BEYOND_VOICE_PRESET=original`). O módulo
+`backend/app/voice_humanize.py` (humanização legada) continua existindo
+apenas como opção explícita junto do original
+(`BEYOND_VOICE_HUMANIZE=0.10` + preset original):
 - microvariação de pitch/ritmo por frase (±~1,2%, queda no fim de
   afirmação, subida em pergunta);
 - pausas naturais em pontuação (vírgula 70 ms … reticências 260 ms);

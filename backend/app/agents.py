@@ -780,26 +780,49 @@ def diretor_de_audio(scenes, characters):
     en_hits = len(re.findall(r"\b(the|and|you|earth|sun|minutes|would|with)\b", text))
     pt_hits = len(re.findall(r"\b(o|a|de|que|você|terra|sol|minutos|com)\b", text))
     english = en_hits > pt_hits and en_hits >= 5
-    for s in scenes:
-        s["voice"] = "en_us_michael" if english else (
-            voices.get(s["character_names"][0], "narrador_ptbr")
-            if s["character_names"] else "narrador_ptbr")
     # Agente de Orquestra: clima pelo conteúdo (nunca alegre num terror),
     # com arco por cena — substitui o rodízio fixo de climas.
-    from . import orchestra
+    from . import orchestra, voice as _voice
     analysis = orchestra.classify_mood(text, scenes)
     for entry in analysis["arc"]:
         scenes[entry["scene"]]["music_mood"] = entry["mood"]
         scenes[entry["scene"]]["music_intensity"] = entry["intensity"]
+    # Voz padrão aprovada (17 dez 2026): preset emocional limpa v2 com
+    # narrador pelo clima DOMINANTE da produção (masculino emocional p/
+    # ciência, feminina af_heart p/ mistério/emoção), sem alternar no
+    # meio do vídeo. Original só com BEYOND_VOICE_PRESET=original.
+    # Personagem legado mantém a voz da ficha, como antes.
+    preset = _voice.resolve_preset(getattr(config, "VOICE_PRESET", None))
+    narrator = _voice.choose_narrator(
+        mood=analysis["mood"],
+        requested=getattr(config, "VOICE_NARRATOR", "auto"),
+        language="en" if english else "pt")
+    for s in scenes:
+        if voices and s["character_names"] and not english:
+            s["voice"] = voices.get(s["character_names"][0], "narrador_ptbr")
+            s["voice_explicit"] = True
+        elif voices and english:
+            s["voice"] = "en_us_michael"  # comportamento legado c/ elenco
+            s["voice_explicit"] = True
+        else:
+            s["voice"] = narrator["scene_voice"]
+            s["narrator"] = narrator["narrator"]
+        s["voice_preset"] = preset
+        s["language"] = "en" if english else "pt"
     return {"voices": voices,
+            "narrator": narrator,
+            "voice_preset": preset,
             "music": f"Agente de Orquestra: clima {analysis['label']} "
                      f"(intensidade {analysis['intensity']}); melodia livre "
                      "de banco ou composição própria, com ducking sob a voz",
             "orchestra": {"mood": analysis["mood"],
                           "intensity": analysis["intensity"],
                           "matched": analysis["matched"]},
-            "tts": "Kokoro-82M (Apache-2.0, pt-BR) via TTS_COMMAND + "
-                   "voz original, sem humanização por padrão; sem TTS, só trilha + legendas"}
+            "tts": "Kokoro-82M (Apache-2.0) via TTS_COMMAND + preset "
+                   "emocional limpa v2 por padrão (narrador pelo clima: "
+                   f"{narrator['narrator']}/{narrator['kokoro_voice']}); "
+                   "Kokoro original só com pedido explícito; sem TTS, "
+                   "só trilha + legendas"}
 
 # 7. Editor e 8. QC vivem em pipeline.py (montagem FFmpeg + ffprobe) --------
 def build_bible(idea, style, aspect, duration_seconds, characters, origin):

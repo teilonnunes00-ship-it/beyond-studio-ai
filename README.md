@@ -89,8 +89,12 @@ docker-compose.yml  API + PostgreSQL + Redis (+ perfil GPU para ComfyUI)
   Live action/animação por difusão exige o worker ComfyUI + Wan 2.2 (GPU de 8–24 GB+).
 - Banco SQLite e fila em processo: corretos para 1 servidor; multiusuário em escala pede
   PostgreSQL + Redis + workers separados (desenho pronto em `docs/ARCHITECTURE.md`).
-- Voz: sem `TTS_COMMAND`, o áudio é cama musical + legendas. Kokoro-82M (Apache-2.0, pt-BR)
-  é o TTS recomendado.
+- Voz: sem `TTS_COMMAND`, o áudio é cama musical + legendas. Kokoro-82M (Apache-2.0)
+  é o TTS recomendado, com o preset emocional limpa v2 por padrão (aprovado em
+  17 dez 2026: masculino emocional p/ ciência, feminina `af_heart` p/ mistério/
+  emoção; Kokoro original só com `BEYOND_VOICE_PRESET=original`). Diretor visual
+  prefere takes de vídeo fiéis dos bancos à imagem parada (fallback Ken Burns).
+  Detalhes em `docs/VOICE.md` e `docs/BEYOND_VISUAL_AI.md`.
 - Consistência visual do tema por difusão depende de keyframe no workflow
   do ComfyUI; a plataforma já injeta a ficha completa + seed fixo em todos os prompts.
 

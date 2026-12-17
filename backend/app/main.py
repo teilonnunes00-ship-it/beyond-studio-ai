@@ -136,27 +136,9 @@ def visual_plan(data: VisualPlanIn, user=Depends(auth.current_user)):
 
 @app.get("/api/visual/capabilities")
 def visual_capabilities(user=Depends(guarded_user)):
-    """O que o Beyond Visual AI já faz e o que é roadmap (sem fingir)."""
-    return {"module": "BEYOND VISUAL AI",
-            "rule": ("planejar primeiro, pesquisar nos bancos, gerar só o "
-                     "necessário, edição humana em todas as etapas"),
-            "material_types": list(visual_ai.MATERIAL_TYPES),
-            "banks": ["Drive do Teilon (Banco de imagens, primeiro, "
-                      "com filtro rígido de formato)", "NASA", "Pixabay",
-                      "Wikimedia Commons", "Openverse", "Internet Archive"],
-            "available": ["planejamento visual por cena",
-                          "busca e pontuação de candidatos nos bancos",
-                          "registro de origem/licença/autor",
-                          "prompt FLUX p/ cena sem material adequado",
-                          "auditoria automática de imagem antes do render "
-                          "(conflito tipo Sol/Lua bloqueia e tenta a "
-                          "alternativa seguinte)",
-                          "storyboard aprovável via API (aprovar/trocar/"
-                          "rejeitar cena antes de renderizar)"],
-            "roadmap": ["storyboard visual na interface (API pronta)",
-                        "edição por texto / image-to-image",
-                        "inpainting/outpainting",
-                        "geração FLUX em lote do plano aprovado"]}
+    """O que o Beyond Visual AI já faz e o que é roadmap (sem fingir),
+    incluindo a preferência vídeo > imagem dos bancos (17 dez 2026)."""
+    return visual_ai.capabilities()
 
 # ---- AUDITORIA DE IMAGEM + STORYBOARD APROVÁVEL (antes do render) ----
 @app.get("/api/visual/audit/capabilities")
@@ -253,7 +235,7 @@ def drive_bank_sync(user=Depends(auth.current_user)):
 def drive_bank_capabilities(user=Depends(guarded_user)):
     return drive_bank.capabilities()
 
-# ---- AGENTE DE ORQUESTRA (só música de fundo; voz original padrão) ----
+# ---- AGENTE DE ORQUESTRA (só música de fundo; voz preset v2 padrão) ----
 class OrchestraPlanIn(BaseModel):
     script: str = Field(min_length=1)
     scenes: list = []
@@ -295,8 +277,9 @@ def supervisor_status(user=Depends(guarded_user)):
 
 @app.get("/api/voice/capabilities")
 def voice_capabilities(user=Depends(guarded_user)):
-    """Voz (voice.py): preset emocional limpa opt-in — limpeza de ruído
-    mensurável + emoção por clima; padrão Kokoro original."""
+    """Voz (voice.py): preset emocional limpa v2 é o padrão aprovado
+    (17 dez 2026) — limpeza mensurável + emoção por clima, narrador
+    pelo clima; Kokoro original só com pedido explícito."""
     return voice.capabilities()
 
 @app.get("/api/audio-agent/capabilities")
@@ -518,8 +501,9 @@ def orchestra_capabilities(user=Depends(guarded_user)):
                           "mixagem com ducking suave (lookahead), cama "
                           "-18 dB RMS, base -9, duck -6, mix ~-15 LUFS",
                           "registro de origem/licença da trilha",
-                          "voz original do Kokoro por padrão; humanização "
-                          "é opção explícita, desligada (amount=0)"],
+                          "voz com preset emocional limpa v2 por padrão "
+                          "(aprovado em 17 dez 2026); Kokoro original e "
+                          "humanização legada só com pedido explícito"],
             "voice_humanize": voice_humanize.params(config.VOICE_HUMANIZE),
             "music_engine": orchestra.music_engine(),
             "ace_step": ace_step.capabilities(),

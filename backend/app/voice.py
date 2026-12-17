@@ -3,7 +3,7 @@
 Pedido do Teilon (16 dez 2026), inspirado na atualização do ElevenLabs
 (v3: tags de emoção inline tipo [whispers]/[excited], pontuação como
 direção de atuação, estabilidade criativa/natural/robusta). Equivalente
-aberto e viável em CPU, sem API comercial e sem trocar o padrão:
+aberto e viável em CPU, sem API comercial:
 
 * LIMPEZA mensurável: redução de ruído por portão espectral (perfil de
   ruído estimado dos trechos silenciosos), de-esser dinâmico, corte de
@@ -16,9 +16,12 @@ aberto e viável em CPU, sem API comercial e sem trocar o padrão:
   perguntas, queda de entonação no fim das afirmações. É o equivalente
   honesto das tags: direção de entrega, não atuação humana nem clonagem.
 
-Padrão continua Kokoro ORIGINAL (decisão de 14 dez): este preset só entra
-com BEYOND_VOICE_PRESET=emocional_limpa ou opção explícita da produção,
-para o Teilon aprovar ouvindo o A/B. Só numpy + stdlib, custo US$0.
+Decisão do Teilon (17 dez 2026): a v2 deste preset foi APROVADA ouvindo
+o A/B/C e virou o PADRÃO — narrador masculino emocional para ciência,
+narradora feminina (af_heart) para mistério/emoção. O Kokoro original
+continua como opção EXPLÍCITA (BEYOND_VOICE_PRESET=original ou
+voice_preset="original" na cena/produção), sem processamento nenhum.
+Só numpy + stdlib, custo US$0.
 """
 import math
 import re
@@ -30,7 +33,36 @@ from . import voice_humanize as _vh
 from .voice_humanize import read_wav, write_wav
 
 PRESET = "emocional_limpa"
-ALIASES = {"emocional_limpa", "emocional-limpa", "clean_emotional"}
+PRESET_VERSION = "v2"  # aprovada pelo Teilon em 17 dez 2026 (A/B/C)
+DEFAULT_PRESET = PRESET
+ALIASES = {"emocional_limpa", "emocional-limpa", "clean_emotional",
+           "emocional_limpa_v2", "emocional-limpa-v2"}
+# Kokoro original: só com pedido explícito (nunca é mais o padrão).
+ORIGINAL = "original"
+ORIGINAL_ALIASES = {"original", "kokoro_original", "kokoro-original",
+                    "sem_preset", "sem-preset", "none", "off",
+                    "desligado", "raw"}
+
+# Narradores do preset aprovado: masculino p/ ciência, feminino
+# (af_heart) p/ mistério/emoção. A escolha é da PRODUÇÃO inteira
+# (clima dominante), nunca alterna no meio do vídeo.
+NARRATOR_VOICES = {
+    "masculino": {"en": "am_michael", "pt": "pm_alex",
+                  "scene_voice": {"en": "en_us_michael",
+                                  "pt": "narrador_ptbr"}},
+    "feminino": {"en": "af_heart", "pt": "pf_dora",
+                 "scene_voice": {"en": "af_heart", "pt": "pf_dora"}},
+}
+FEMALE_MOODS = {"misterioso", "terror_suspense", "triste_emocional",
+                "romantico"}
+_NARRATOR_ALIASES = {
+    "masculino": "masculino", "male": "masculino", "michael": "masculino",
+    "am_michael": "masculino", "pm_alex": "masculino",
+    "feminino": "feminino", "feminina": "feminino", "female": "feminino",
+    "af_heart": "feminino", "heart": "feminino", "pf_dora": "feminino",
+    "auto": "auto", "automatico": "auto", "automático": "auto",
+    "original": "masculino",  # voz original histórica = narrador masculino
+}
 
 # Direção de entrega por clima (equivalente aberto das tags do Eleven v3):
 # rate: fator de ritmo/pitch por frase (tape-style, ±poucos %);
@@ -125,6 +157,58 @@ def normalize_mood(mood):
 
 def is_preset(name):
     return (name or "").strip().lower() in ALIASES
+
+
+def is_original(name):
+    return (name or "").strip().lower() in ORIGINAL_ALIASES
+
+
+def resolve_preset(name=None):
+    """Preset efetivo da produção.
+
+    Sem pedido (None/vazio) = preset emocional limpa v2, o padrão
+    aprovado em 17 dez 2026. "original" explícito = Kokoro sem
+    processamento. Valor desconhecido não quebra a produção: cai para
+    original (sem processamento), nunca aplica efeito não pedido.
+    """
+    key = (name or "").strip().lower()
+    if not key or key in ALIASES:
+        return PRESET
+    return ORIGINAL
+
+
+def normalize_narrator(requested=None):
+    """Pedido de narrador -> masculino|feminino|auto (padrão auto)."""
+    key = (requested or "").strip().lower()
+    if not key:
+        return "auto"
+    return _NARRATOR_ALIASES.get(key, "auto")
+
+
+def choose_narrator(mood=None, requested=None, language="en"):
+    """Narrador da produção inteira, pelo clima dominante.
+
+    auto (padrão): mistério/emoção -> narradora feminina (af_heart);
+    ciência/documentário/ação -> narrador masculino emocional.
+    Pedido explícito masculino|feminino sempre vence o clima.
+    """
+    lang = "pt" if str(language or "en").lower().startswith("pt") else "en"
+    mood_key = normalize_mood(mood)
+    req = normalize_narrator(requested)
+    if req in ("masculino", "feminino"):
+        narrator, reason = req, f"pedido explícito da produção ({req})"
+    elif mood_key in FEMALE_MOODS:
+        narrator = "feminino"
+        reason = (f"clima {mood_key} (mistério/emoção) -> narradora "
+                  "feminina, decisão de 17 dez 2026")
+    else:
+        narrator = "masculino"
+        reason = (f"clima {mood_key} (ciência/documentário) -> narrador "
+                  "masculino emocional, decisão de 17 dez 2026")
+    spec = NARRATOR_VOICES[narrator]
+    return {"narrator": narrator, "requested": req, "mood": mood_key,
+            "language": lang, "kokoro_voice": spec[lang],
+            "scene_voice": spec["scene_voice"][lang], "reason": reason}
 
 
 # ------------------------------------------------------------------ medição
@@ -340,7 +424,8 @@ def apply_preset(data, sr, text="", mood="documentario_neutro", amount=1.0):
     if peak > 0.98:
         y = y * (0.98 / peak)
     after = measure(y, sr)
-    report = {"preset": PRESET, "mood": normalize_mood(mood),
+    report = {"preset": PRESET, "preset_version": PRESET_VERSION,
+              "mood": normalize_mood(mood),
               "denoised": denoised,
               "delivery_tag": MOOD_DELIVERY[normalize_mood(mood)]["tag"],
               "before": before, "after": after,
@@ -365,9 +450,11 @@ def capabilities():
     return {
         "module": "VOZ — preset emocional limpa",
         "preset": PRESET,
-        "default": "Kokoro original, sem processamento (decisão 14 dez); "
-                   "preset só com BEYOND_VOICE_PRESET=emocional_limpa ou "
-                   "opção explícita da produção, até o Teilon aprovar",
+        "preset_version": PRESET_VERSION,
+        "default": "preset emocional limpa v2 (aprovado pelo Teilon em "
+                   "17 dez 2026 ouvindo o A/B/C); Kokoro original só com "
+                   "pedido explícito BEYOND_VOICE_PRESET=original ou "
+                   "voice_preset='original' na produção/cena",
         "inspiration": "ElevenLabs v3: tags de emoção inline, pontuação "
                        "como direção, estabilidade criativa/natural — "
                        "equivalente aberto em CPU, sem API comercial",
@@ -375,12 +462,20 @@ def capabilities():
                      "de-esser dinâmico 5,5–9 kHz", "EQ de presença",
                      "compressão suave", "medição SNR/piso antes/depois"],
         "emotion_by_mood": {m: s["tag"] for m, s in MOOD_DELIVERY.items()},
-        "narrators": {"masculino": "am_michael (atual)",
-                      "feminino": "af_heart (Kokoro en-US, a mais natural "
-                                  "do modelo p/ documentário; af_bella "
-                                  "como alternativa)",
-                      "select": "BEYOND_VOICE_NARRATOR=masculino|feminino "
-                                "por produção; padrão masculino"},
+        "narrators": {"masculino": "am_michael emocional p/ ciência "
+                                  "(pt-BR: pm_alex)",
+                      "feminino": "af_heart p/ mistério/emoção (Kokoro "
+                                  "en-US, a mais natural do modelo p/ "
+                                  "documentário; pt-BR: pf_dora; af_bella "
+                                  "como alternativa registrada)",
+                      "select": "BEYOND_VOICE_NARRATOR=auto|masculino|"
+                                "feminino por produção; padrão auto = "
+                                "clima dominante decide (mistério/emoção "
+                                "-> feminino, ciência -> masculino), "
+                                "sem alternar no meio do vídeo",
+                      "female_moods": sorted(FEMALE_MOODS)},
+        "validation": "supervisor valida piso de ruído/SNR do relatório "
+                      "de voz e o agente de áudio confere fala x roteiro",
         "limits": ["emoção é prosódia/pós-processo, não atuação humana",
                    "não é clonagem de voz",
                    "sem risada/sussurro gerado como o Eleven v3"],

@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VOICE_MAP = [("feminino", "af_heart"), ("af_heart", "af_heart"),
+# Narradores padrão (17 dez 2026): masculino emocional am_michael p/
+# ciência, feminina af_heart p/ mistério/emoção (pt-BR: pm_alex/pf_dora).
+VOICE_MAP = [("af_heart", "af_heart"), ("pf_dora", "pf_dora"),
+             ("pm_alex", "pm_alex"), ("feminino", "af_heart"),
              ("af_bella", "af_bella"), ("michael", "am_michael"), ("en_us", "am_michael"),
              ("en-us", "am_michael"), ("english", "am_michael"),
              ("feminin", "pf_dora"), ("lia", "pf_dora"), ("dora", "pf_dora"),

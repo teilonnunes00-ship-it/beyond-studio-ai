@@ -102,9 +102,12 @@ def status(runner=None) -> dict:
     catalog = load_catalog()
     base = {"module": "BANCO DRIVE DO TEILON", "folder": "Banco de imagens",
             "folder_url": FOLDER_URL, "source": SOURCE_NAME,
-            "format_rule": ("proporção da imagem deve combinar com a do "
+            "format_rule": ("proporção do material deve combinar com a do "
                             "vídeo (16:9 só em 16:9, 9:16 só em 9:16, "
                             "1:1 em 1:1; quadrada >=720px serve em todos)"),
+            "media_preference": ("takes de vídeo fiéis da pasta são "
+                                 "preferidos à imagem parada (decisão de "
+                                 "17 dez 2026); imagem é fallback Ken Burns"),
             "catalog_items": len(catalog.get("items", [])),
             "catalog_images": sum(1 for i in catalog.get("items", [])
                                   if i.get("kind", "image") == "image"),
@@ -328,6 +331,12 @@ def capabilities() -> dict:
                           "filtro rígido de formato por proporção",
                           "download sob demanda do material escolhido (imagem ou vídeo)",
                           "origem/licença registradas (própria)"],
+            "media_preference": ("vídeo > imagem (17 dez 2026): take de "
+                                 "vídeo fiel da pasta vem antes da imagem "
+                                 "parada; cascata completa no diretor "
+                                 "visual (visual_ai.MEDIA_POLICY)"),
             "limits": ["exige Google Drive conectado (passo do Teilon)",
-                       "clipes de vídeo da pasta entram no catálogo e são preferidos à imagem parada em relevância igual",
-                       "sem dimensões conhecidas a imagem é recusada"]}
+                       "clipes de vídeo da pasta entram no catálogo; o "
+                       "diretor visual aplica portão de formato rígido "
+                       "(6%), resolução, duração mínima e relevância",
+                       "sem dimensões conhecidas o material é recusado"]}

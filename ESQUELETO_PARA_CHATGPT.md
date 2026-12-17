@@ -88,7 +88,7 @@ incompatível é rejeitada, não só penalizada (docs/ORCHESTRA.md).
 - Música de fundo melhorada: pads em camadas com detune, filtro
   animado, progressão com extensões/inversões/variação, melodia
   esparsa só fora da fala, reverb de sala.
-- Voz original por padrão; humanização só como opção explícita.
+- Voz: preset emocional limpa v2 por padrão (aprovado em 17 dez 2026; masculino p/ ciência, feminina af_heart p/ mistério/emoção); Kokoro original/humanização só como opção explícita. Diretor visual prefere takes de vídeo fiéis dos bancos à imagem parada (fallback Ken Burns).
 - Código: backend/app/orchestra.py + backend/app/voice_humanize.py ·
   POST /api/orchestra/plan · GET /api/orchestra/capabilities ·
   testes tests/test_orchestra.py · demos data/orchestra-demo-*.mp3.

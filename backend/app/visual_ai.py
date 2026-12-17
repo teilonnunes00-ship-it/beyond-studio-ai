@@ -12,7 +12,12 @@ Este módulo é a etapa de PLANEJAMENTO + DECISÃO (mínimo funcional real):
 3. Para cenas de banco, busca candidatos reais via ``stock.search``
    (NASA, Pixabay, Wikimedia, Openverse, Internet Archive), pontua cada
    candidato (relevância, licença, resolução, fonte) e escolhe o adequado,
-   registrando origem/licença/autor/atribuição.
+   registrando origem/licença/autor/atribuição. Preferência do Teilon
+   (17 dez 2026): pequenos takes de VÍDEO dos bancos antes de imagem
+   parada — cascata vídeo do Drive -> vídeo externo gratuito -> imagem
+   do Drive -> imagem externa (Ken Burns), com portão de fidelidade/
+   qualidade/formato rígido p/ o vídeo (ver ``video_gate``); sem take
+   fiel, imagem com Ken Burns é o fallback, nunca vídeo fora de contexto.
 4. Cena sem material adequado no banco vira ``gerar_ia`` com prompt FLUX
    pronto (estilo padrão: documentário cinematográfico Beyond Curious,
    brilhante e colorido) para o ComfyUI na GPU — a geração em si continua
@@ -45,6 +50,35 @@ MAX_SCENE_SECONDS = 12.0
 # Pontuação mínima p/ aceitar material de banco; abaixo disso, gerar por IA
 # é melhor que usar imagem fora de contexto.
 BANK_MIN_SCORE = 0.35
+
+# Preferência por takes de vídeo (decisão do Teilon, 17 dez 2026):
+# vídeo fiel > imagem parada (Ken Burns). Portão do take de vídeo:
+ASPECT_RATIOS = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}
+VIDEO_RATIO_TOLERANCE = 0.06     # formato rígido 16:9/9:16, 6% de tolerância
+VIDEO_MIN_SECONDS = 3.0          # duração mínima útil do take
+VIDEO_MIN_SHORT_SIDE = 480       # qualidade mínima (480p no menor lado)
+VIDEO_MIN_LONG_SIDE = 854        # ... e ~854px no maior lado
+VIDEO_MIN_RELEVANCE = 0.34       # fidelidade ao conteúdo da cena
+# Vídeo fiel vence a imagem, mas não uma imagem MUITO melhor: se a
+# melhor imagem pontua >0,35 acima do take, a imagem fica.
+VIDEO_PREFERENCE_MARGIN = 0.35
+MEDIA_POLICY = {
+    "preference": "video > imagem (decisão do Teilon, 17 dez 2026)",
+    "cascade": ["vídeo do banco do Drive", "vídeo de banco externo "
+                "gratuito com licença registrada", "imagem do Drive "
+                "(Ken Burns)", "imagem externa (Ken Burns)",
+                "gerar IA só no que faltar"],
+    "video_gate": {
+        "format": "proporção rígida do vídeo (16:9/9:16/1:1) com 6% "
+                  "de tolerância; dimensões desconhecidas recusam",
+        "min_duration_seconds": VIDEO_MIN_SECONDS,
+        "min_resolution": f"{VIDEO_MIN_LONG_SIDE}x{VIDEO_MIN_SHORT_SIDE} "
+                          "(menor lado >= 480px)",
+        "min_relevance": VIDEO_MIN_RELEVANCE,
+        "license": "só licença comercial com modificação, registrada",
+        "fallback": "sem take fiel -> imagem com Ken Burns",
+    },
+}
 
 _STOPWORDS = set("""
 a o e de da do das dos em no na nos nas um uma uns umas que com por para
@@ -219,34 +253,143 @@ def _license_ok(license_name: str) -> bool:
         "pixabay", "pexels", "nasa", "propria", "drive do teilon"))
 
 
+_VIDEO_EXTS = (".mp4", ".webm", ".ogv", ".mov", ".m4v")
+
+
+def candidate_kind(candidate: dict) -> str:
+    """Tipo do candidato: campo kind, mime ou extensão da URL."""
+    kind = (candidate.get("kind") or "").strip().lower()
+    if kind in ("video", "image", "audio"):
+        return kind
+    if str(candidate.get("mime", "")).startswith("video/"):
+        return "video"
+    url = (candidate.get("url") or "").split("?")[0].lower()
+    return "video" if url.endswith(_VIDEO_EXTS) else "image"
+
+
+def candidate_relevance(candidate: dict, terms: str) -> float:
+    """Fidelidade ao conteúdo: termos da cena no título/tags, casando
+    pt/en (nome do Drive é em português, termos de busca em inglês:
+    "Buraco Negro" casa com "black hole")."""
+    haystack_text = _norm(
+        f"{candidate.get('title', '')} {candidate.get('source', '')} "
+        f"{' '.join(candidate.get('tags') or [])}")
+    haystack = set(re.findall(r"[a-z0-9]+", haystack_text))
+    # equivalentes em inglês dos tokens em português do título
+    for w in list(haystack):
+        if w in _TRANSLATE:
+            haystack |= set(_TRANSLATE[w].split())
+    term_words = [w for w in re.findall(r"[a-z0-9]+", _norm(terms))
+                  if len(w) > 2]
+    relevance = (sum(1 for w in term_words if w in haystack)
+                 / len(term_words) if term_words else 0.0)
+    bank_relevance = candidate.get("_relevance",
+                                   candidate.get("relevance"))
+    if isinstance(bank_relevance, (int, float)):
+        relevance = max(relevance, float(bank_relevance))
+    return round(relevance, 3)
+
+
 def score_candidate(candidate: dict, terms: str, material_type: str,
                     narration: str = "") -> float:
     """Pontua candidato de banco (0–1): relevância, licença, fonte, resolução."""
     if not candidate.get("url") or not _license_ok(candidate.get("license", "")):
         return 0.0
-    title = _norm(f"{candidate.get('title', '')} {candidate.get('source', '')}")
-    term_words = [w for w in re.findall(r"[a-z0-9]+", _norm(terms)) if len(w) > 2]
-    relevance = (sum(1 for w in term_words if w in title) / len(term_words)
-                 if term_words else 0.0)
+    relevance = candidate_relevance(candidate, terms)
     score = 0.55 * relevance + 0.20  # licença válida já é pré-requisito
     source = candidate.get("source", "")
     narration_words = set(re.findall(r"[a-z0-9]+", _norm(narration)))
     if candidate.get("drive_bank"):
-        score += 0.25  # banco oficial do Teilon vem primeiro
-        if candidate.get("kind") == "video":
-            score += 0.05  # clipe com movimento > imagem parada
+        score += 0.25  # banco oficial do Teilon vem primeiro na fonte
     elif source == "NASA" and narration_words & _SPACE_WORDS:
         score += 0.15
     elif source in ("Pixabay", "Pexels", "Wikimedia Commons"):
         score += 0.05
+    if candidate_kind(candidate) == "video":
+        score += 0.05  # take com movimento > imagem parada (17 dez 2026)
+        if (candidate.get("duration") or 0) >= VIDEO_MIN_SECONDS:
+            score += 0.05
     width = candidate.get("width") or 0
-    if width >= 1280:
+    height = candidate.get("height") or width
+    short_side = min(width, height) if width else 0
+    if short_side >= 720:
         score += 0.10
-    elif width >= 720:
-        score += 0.05
-    if material_type == "video_arquivo" and candidate.get("duration"):
+    elif short_side >= 480:
         score += 0.05
     return round(min(score, 1.0), 3)
+
+
+def video_gate(candidate: dict, terms: str, aspect: str,
+               score: float = None):
+    """Portão do take de vídeo fiel. Devolve (elegível, motivos_recusa).
+
+    Vídeo só é preferido à imagem se for fiel ao conteúdo E tiver
+    qualidade/formato verificáveis: licença comercial registrada,
+    relevância mínima, proporção rígida do formato (6% de tolerância,
+    dimensões conhecidas), resolução mínima e duração mínima útil.
+    Sem isso, o fallback é imagem com Ken Burns — nunca vídeo torto,
+    curto demais, borrado ou fora de contexto só por ser vídeo.
+    """
+    reasons = []
+    if candidate_kind(candidate) != "video":
+        return False, ["não é vídeo"]
+    if not _license_ok(candidate.get("license", "")):
+        reasons.append("licença incompatível/sem registro")
+    if score is not None and score < BANK_MIN_SCORE:
+        reasons.append("pontuação abaixo do mínimo do banco")
+    if candidate_relevance(candidate, terms) < VIDEO_MIN_RELEVANCE:
+        reasons.append("relevância baixa p/ o conteúdo da cena")
+    width, height = candidate.get("width"), candidate.get("height")
+    if not width or not height:
+        reasons.append("dimensões desconhecidas (formato não verificável)")
+    else:
+        target = ASPECT_RATIOS.get(aspect)
+        if target and abs(width / height - target) / target \
+                > VIDEO_RATIO_TOLERANCE:
+            reasons.append(f"formato fora de {aspect} (tolerância 6%)")
+        if min(width, height) < VIDEO_MIN_SHORT_SIDE \
+                or max(width, height) < VIDEO_MIN_LONG_SIDE:
+            reasons.append("resolução abaixo do mínimo do take")
+    duration = candidate.get("duration")
+    if not duration or float(duration) < VIDEO_MIN_SECONDS:
+        reasons.append(f"duração menor que {VIDEO_MIN_SECONDS:.0f}s "
+                       "ou desconhecida")
+    return not reasons, reasons
+
+
+def _rank_pool(candidates, terms, material_type, narration, aspect):
+    """Candidatos de uma fonte ordenados pela preferência vídeo>imagem.
+
+    Take elegível (video_gate) vem antes da imagem, salvo se a melhor
+    imagem pontuar muito acima dele (VIDEO_PREFERENCE_MARGIN). Vídeo
+    inelegível fica por último (só alternativa de storyboard)."""
+    items = []
+    for candidate in candidates or []:
+        score = score_candidate(candidate, terms, material_type, narration)
+        if score <= 0:
+            continue
+        item = _attribution(candidate, score)
+        item["kind"] = candidate_kind(candidate)
+        item["relevance"] = candidate_relevance(candidate, terms)
+        eligible, reasons = video_gate(candidate, terms, aspect, score)
+        item["video_eligible"] = eligible
+        item["video_reject_reasons"] = reasons if item["kind"] == "video" \
+            else []
+        items.append(item)
+    best_image = max((i["score"] for i in items if i["kind"] == "image"),
+                     default=0.0)
+
+    def tier(item):
+        if item["video_eligible"] and \
+                item["score"] >= best_image - VIDEO_PREFERENCE_MARGIN:
+            return 0  # take fiel promovido
+        if item["kind"] == "image":
+            return 1  # fallback Ken Burns
+        return 2 if item["video_eligible"] else 3
+
+    for item in items:
+        item["preference_tier"] = tier(item)
+    return sorted(items, key=lambda i: (i["preference_tier"], -i["score"]))
 
 
 def flux_prompt(narration: str, material_type: str, style: str = "") -> str:
@@ -274,7 +417,7 @@ def _attribution(candidate: dict, score: float) -> dict:
         "width": candidate.get("width"),
         "height": candidate.get("height"),
         "duration": candidate.get("duration"),
-        "kind": candidate.get("kind", "image"),
+        "kind": candidate_kind(candidate),
         "drive_file_id": candidate.get("drive_file_id", ""),
         "drive_bank": bool(candidate.get("drive_bank")),
         "aspect": candidate.get("aspect", ""),
@@ -390,9 +533,9 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
             scene["decision"] = "buscar_banco"
             counts["buscar_banco"] += 1
         else:
-            media = "video" if material_type == "video_arquivo" else "image"
-            # 1) Banco oficial do Teilon (Drive), com filtro rígido de
-            # formato: 16:9 nunca entra em vídeo vertical (e vice-versa).
+            # Cascata vídeo>imagem (17 dez 2026), Drive primeiro em cada
+            # tipo: vídeo Drive -> vídeo externo gratuito -> imagem
+            # Drive (Ken Burns) -> imagem externa (Ken Burns) -> IA.
             drive_ranked, drive_note = [], ""
             if use_drive_bank:  # imagens e clipes de vídeo do banco
                 try:
@@ -400,66 +543,130 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                         from . import drive_bank
                         drive_search_fn = drive_bank.search_candidates
                     found_drive = drive_search_fn(
-                        terms, aspect, limit=max(1, candidates_per_scene))
-                    drive_results = found_drive.get("results", [])
+                        terms, aspect,
+                        limit=max(12, candidates_per_scene * 2))
                     scene["drive_bank"] = {
                         "catalog_items": found_drive.get("catalog_items", 0),
                         "rejected_format": found_drive.get("rejected_format", 0),
                         "sync_error": found_drive.get("sync_error")}
                     if found_drive.get("rejected_format"):
                         drive_note = (
-                            f"{found_drive['rejected_format']} imagem(ns) do "
-                            f"Drive recusada(s) pelo formato (não combina "
+                            f"{found_drive['rejected_format']} item(ns) do "
+                            f"Drive recusado(s) pelo formato (não combina "
                             f"com vídeo {aspect})")
-                    drive_ranked = sorted(
-                        (_attribution(c, score_candidate(
-                            c, terms, material_type, narration))
-                         for c in drive_results),
-                        key=lambda item: -item["score"])
-                    drive_ranked = [i for i in drive_ranked if i["score"] > 0]
+                    drive_ranked = _rank_pool(
+                        found_drive.get("results", []), terms,
+                        material_type, narration, aspect)
                 except Exception as e:  # Drive fora não derruba o plano
                     scene["drive_bank"] = {"error": str(e)[:160]}
-            if drive_ranked and drive_ranked[0]["score"] >= BANK_MIN_SCORE:
-                scene["decision"] = "banco"
-                scene["chosen"] = drive_ranked[0]
-                scene["alternatives"] = drive_ranked[1:4]
-                kind_label = ("clipe de vídeo" if drive_ranked[0].get("kind") == "video"
-                              else "imagem")
-                scene["decision_reason"] += (
-                    f"; {kind_label} do banco do Drive do Teilon")
-                if drive_ranked[0].get("kind") == "video":
-                    scene["framing"]["movement"] = "movimento do próprio clipe"
-                attributions.append({"scene_index": idx, **drive_ranked[0]})
-                counts["banco"] += 1
-                scenes.append(scene)
-                continue
+            pools, bank_errors = [drive_ranked], []
+
+            def _external(media):
+                try:
+                    found = search_fn(media, terms,
+                                      limit=max(1, candidates_per_scene))
+                    results = found.get("results", []) \
+                        if isinstance(found, dict) else []
+                    bank_errors.extend(
+                        found.get("errors", [])
+                        if isinstance(found, dict) else [])
+                except Exception as e:  # banco fora não derruba o plano
+                    results = []
+                    bank_errors.append(str(e)[:160])
+                ranked = _rank_pool(results, terms, material_type,
+                                    narration, aspect)
+                pools.append(ranked)
+                return ranked
+
+            def _best(pool, kind, eligible_only=False):
+                for item in pool:
+                    if item["score"] < BANK_MIN_SCORE:
+                        continue
+                    # take elegível mas muito abaixo da melhor imagem
+                    # do mesmo pool não é promovido (margem de preferência)
+                    if eligible_only and not (
+                            item["video_eligible"]
+                            and item.get("preference_tier") == 0):
+                        continue
+                    if item["kind"] == kind:
+                        return item
+                return None
+
+            chosen, chosen_from = None, ""
+            # 1) take de vídeo fiel do Drive (banco oficial primeiro)
+            chosen = _best(drive_ranked, "video", eligible_only=True)
+            chosen_from = "banco do Drive do Teilon"
+            if chosen is None:
+                # 2) take de vídeo fiel de banco externo gratuito —
+                # salvo se a imagem do Drive já conhecida for muito
+                # melhor que o take (margem de preferência)
+                ext_video = _external("video")
+                candidate = _best(ext_video, "video", eligible_only=True)
+                drive_image = _best(drive_ranked, "image")
+                if candidate is not None and (
+                        drive_image is None or candidate["score"]
+                        >= drive_image["score"] - VIDEO_PREFERENCE_MARGIN):
+                    chosen = candidate
+                    chosen_from = "banco externo gratuito"
+            if chosen is None:
+                # 3) fallback: imagem do Drive com Ken Burns
+                chosen = _best(drive_ranked, "image")
+                chosen_from = "banco do Drive do Teilon"
+            if chosen is None:
+                # 4) fallback: imagem externa com Ken Burns
+                ext_image = _external("image")
+                chosen = _best(ext_image, "image")
+                chosen_from = "banco externo gratuito"
+            scene["bank_errors"] = bank_errors
             if drive_note:
                 scene["decision_reason"] += "; " + drive_note
-            try:
-                found = search_fn(media, terms,
-                                  limit=max(1, candidates_per_scene))
-                results = found.get("results", []) if isinstance(found, dict) else []
-                errors = found.get("errors", []) if isinstance(found, dict) else []
-            except Exception as e:  # banco fora do ar não derruba o plano
-                results, errors = [], [str(e)[:160]]
-            scored = sorted(
-                ((_attribution(c, score_candidate(c, terms, material_type, narration)),)
-                 for c in results),
-                key=lambda t: -t[0]["score"])
-            ranked = [item for (item,) in scored if item["score"] > 0]
-            scene["bank_errors"] = errors
-            if ranked and ranked[0]["score"] >= BANK_MIN_SCORE:
+            # alternativas p/ storyboard: resto dos pools, sem repetir URL
+            alternatives, seen_keys = [], set()
+
+            def _key(item):
+                return (item["url"], item["title"], item["kind"])
+
+            if chosen is not None:
+                seen_keys.add(_key(chosen))
+            for pool in pools:
+                for item in pool:
+                    if _key(item) in seen_keys:
+                        continue
+                    seen_keys.add(_key(item))
+                    alternatives.append(item)
+            scene["alternatives"] = alternatives[:3]
+            # motivos de recusa dos takes vistos (transparência da decisão)
+            video_rejected = sorted({
+                reason for pool in pools for item in pool
+                if item["kind"] == "video" and not item["video_eligible"]
+                for reason in item["video_reject_reasons"]})
+            scene["media_preference"] = {
+                "policy": MEDIA_POLICY["preference"],
+                "chosen_kind": chosen["kind"] if chosen else None,
+                "video_rejected_reasons": video_rejected}
+            if chosen is not None:
                 scene["decision"] = "banco"
-                scene["chosen"] = ranked[0]
-                scene["alternatives"] = ranked[1:4]
-                attributions.append({"scene_index": idx, **ranked[0]})
+                scene["chosen"] = chosen
+                if chosen["kind"] == "video":
+                    scene["framing"]["movement"] = \
+                        "movimento do próprio clipe"
+                    scene["decision_reason"] += (
+                        f"; clipe de vídeo (take fiel) do {chosen_from} "
+                        "(preferência vídeo > imagem)")
+                else:
+                    scene["framing"]["movement"] = "zoom lento (Ken Burns)"
+                    scene["decision_reason"] += (
+                        f"; imagem do {chosen_from} com Ken Burns "
+                        "(fallback: sem take de vídeo fiel"
+                        + (f" — {'; '.join(video_rejected)}"
+                           if video_rejected else "") + ")")
+                attributions.append({"scene_index": idx, **chosen})
                 counts["banco"] += 1
             else:
                 # Banco não resolveu adequadamente → gerar só esta cena.
                 scene["decision"] = "gerar_ia"
                 scene["decision_reason"] += ("; nenhum candidato de banco "
                                               "atingiu a pontuação mínima")
-                scene["alternatives"] = ranked[:3]
                 scene["flux"] = {
                     "prompt": flux_prompt(narration, "imagem_ia", style),
                     "negative_prompt": NEGATIVE_PROMPT,
@@ -478,6 +685,7 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
         "style": style or DEFAULT_STYLE,
         "rule": ("planejar primeiro, pesquisar nos bancos, gerar só o "
                  "necessário, edição humana em todas as etapas"),
+        "media_policy": MEDIA_POLICY,
         "total_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
         "scene_count": len(scenes),
         "summary": counts,
@@ -488,4 +696,31 @@ def plan_visuals(script: str, title: str = "", aspect: str = "9:16",
                     "edição por texto e image-to-image",
                     "inpainting/outpainting quando o modelo suportar",
                     "geração FLUX em lote direto do plano aprovado"],
+    }
+
+
+def capabilities() -> dict:
+    return {
+        "module": "BEYOND VISUAL AI",
+        "rule": ("planejar primeiro, pesquisar nos bancos, gerar só o "
+                 "necessário, edição humana em todas as etapas"),
+        "material_types": list(MATERIAL_TYPES),
+        "media_policy": MEDIA_POLICY,
+        "banks": ["Drive do Teilon (Banco de imagens, primeiro em cada "
+                  "tipo, filtro rígido de formato)", "NASA", "Pixabay",
+                  "Wikimedia Commons", "Openverse", "Internet Archive"],
+        "available": ["planejamento visual por cena",
+                      "preferência por takes de vídeo fiéis dos bancos "
+                      "(vídeo > imagem, portão de formato/resolução/"
+                      "duração/relevância/licença)",
+                      "fallback imagem com Ken Burns sem take fiel",
+                      "busca e pontuação de candidatos nos bancos",
+                      "registro de origem/licença/autor",
+                      "prompt FLUX p/ cena sem material adequado",
+                      "auditoria automática de imagem antes do render",
+                      "storyboard aprovável via API"],
+        "roadmap": ["storyboard visual na interface (API pronta)",
+                    "edição por texto / image-to-image",
+                    "inpainting/outpainting",
+                    "geração FLUX em lote do plano aprovado"],
     }

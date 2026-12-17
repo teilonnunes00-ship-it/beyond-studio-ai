@@ -125,3 +125,128 @@ class TestEndpoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _cand(title, url, kind="image", w=1920, h=1080, duration=None,
+          license_name="Pixabay Content License", source="Pixabay",
+          drive=False):
+    c = {"title": title, "url": url, "thumb": "", "license": license_name,
+         "creator": "Ana", "source": source, "page": "https://x/p",
+         "width": w, "height": h, "kind": kind, "duration": duration}
+    if drive:
+        c.update({"drive_bank": True, "drive_file_id": url,
+                  "license": "Própria (Drive do Teilon)",
+                  "source": "Drive do Teilon (Banco de imagens)",
+                  "creator": "Teilon", "_relevance": 0.8})
+    return c
+
+
+class TestVideoPreference(unittest.TestCase):
+    """Decisão de 17 dez 2026: take de vídeo fiel > imagem parada."""
+
+    SCRIPT = "Júpiter é o maior planeta do sistema solar conhecido."
+
+    def _plan(self, drive_results, external):
+        return visual_ai.plan_visuals(
+            self.SCRIPT, aspect="16:9",
+            search_fn=fake_search_factory(external),
+            drive_search_fn=lambda q, a, limit=6: {
+                "results": drive_results, "rejected_format": 0,
+                "catalog_items": len(drive_results), "sync_error": None})
+
+    def test_video_drive_vence_imagem_drive(self):
+        plan = self._plan(
+            [_cand("Jupiter planet", "img1", drive=True),
+             _cand("Jupiter planet take", "vid1", kind="video",
+                   duration=8.0, drive=True)],
+            {"video": [], "image": []})
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["chosen"]["kind"], "video")
+        self.assertTrue(scene["chosen"]["drive_bank"])
+        self.assertTrue(scene["chosen"]["video_eligible"])
+        self.assertIn("movimento do próprio clipe",
+                      scene["framing"]["movement"])
+        self.assertEqual(plan["media_policy"]["preference"].split(" (")[0],
+                         "video > imagem")
+
+    def test_video_externo_vence_imagem_drive(self):
+        # cascata: sem vídeo no Drive, take externo fiel vem antes da
+        # imagem parada do Drive; licença/origem registradas
+        plan = self._plan(
+            [_cand("Jupiter planet", "img1", drive=True)],
+            {"video": [_cand("Jupiter planet rotating", "https://x/j.mp4",
+                             kind="video", duration=10.0)],
+             "image": []})
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["chosen"]["kind"], "video")
+        self.assertFalse(scene["chosen"]["drive_bank"])
+        self.assertEqual(plan["attributions"][0]["license"],
+                         "Pixabay Content License")
+
+    def test_sem_take_fiel_fallback_ken_burns(self):
+        # vídeo curto, torto, borrado ou fora de contexto não entra:
+        # imagem do Drive com Ken Burns e motivo registrado
+        ruins = [
+            _cand("Jupiter planet", "https://x/curto.mp4", kind="video",
+                  duration=1.0),
+            _cand("Jupiter planet", "https://x/vertical.mp4", kind="video",
+                  w=1080, h=1920, duration=8.0),
+            _cand("Jupiter planet", "https://x/baixo.mp4", kind="video",
+                  w=640, h=360, duration=8.0),
+            _cand("Borboleta jardim", "https://x/fora.mp4", kind="video",
+                  duration=8.0),
+            _cand("Jupiter planet", "https://x/sem-dims.mp4", kind="video",
+                  w=None, h=None, duration=8.0),
+        ]
+        plan = self._plan([_cand("Jupiter planet", "img1", drive=True)],
+                          {"video": ruins, "image": []})
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["chosen"]["kind"], "image")
+        self.assertTrue(scene["chosen"]["drive_bank"])
+        self.assertIn("Ken Burns", scene["framing"]["movement"])
+        self.assertIn("sem take de vídeo fiel", scene["decision_reason"])
+        self.assertTrue(scene["media_preference"]["video_rejected_reasons"])
+
+    def test_video_gate_criterios(self):
+        ok = _cand("Jupiter planet", "https://x/j.mp4", kind="video",
+                   w=864, h=480, duration=3.0)
+        eligible, reasons = visual_ai.video_gate(
+            ok, "jupiter planet", "16:9", score=0.8)
+        self.assertTrue(eligible, reasons)
+        # tolerância de 6%: 864x480 (1,80) passa em 16:9; 4:3 não
+        torto = dict(ok, width=1440, height=1080)
+        eligible, reasons = visual_ai.video_gate(
+            torto, "jupiter planet", "16:9", score=0.8)
+        self.assertFalse(eligible)
+        self.assertTrue(any("formato" in r for r in reasons))
+        nc = dict(ok, license="CC BY-NC 4.0")
+        eligible, reasons = visual_ai.video_gate(
+            nc, "jupiter planet", "16:9", score=0.8)
+        self.assertFalse(eligible)
+
+    def test_capabilities_expoe_politica(self):
+        caps = visual_ai.capabilities()
+        self.assertIn("video > imagem",
+                      caps["media_policy"]["preference"])
+        self.assertEqual(
+            caps["media_policy"]["video_gate"]["min_duration_seconds"], 3.0)
+
+
+class TestVideoPreferenceMargin(unittest.TestCase):
+    def test_imagem_drive_muito_melhor_nao_e_atropelada(self):
+        # take externo fiel mas fraco x imagem do Drive excelente:
+        # a margem de preferência mantém a imagem (Ken Burns)
+        plan = visual_ai.plan_visuals(
+            "Júpiter é o maior planeta do sistema solar conhecido.",
+            aspect="16:9",
+            search_fn=fake_search_factory({
+                "video": [_cand("Jupiter planet", "https://x/fraco.mp4",
+                                kind="video", w=864, h=480, duration=8.0)],
+                "image": []}),
+            drive_search_fn=lambda q, a, limit=6: {
+                "results": [_cand("Jupiter planet", "img1", drive=True)],
+                "rejected_format": 0, "catalog_items": 1,
+                "sync_error": None})
+        scene = plan["scenes"][0]
+        self.assertEqual(scene["chosen"]["kind"], "image")
+        self.assertTrue(scene["chosen"]["drive_bank"])

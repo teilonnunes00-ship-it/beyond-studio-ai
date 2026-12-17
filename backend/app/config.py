@@ -48,20 +48,22 @@ WHISPER_COMMAND = os.getenv("WHISPER_COMMAND", "")
 # Agente de Orquestra: melodia livre no clima do conteúdo + ducking.
 # ORCHESTRA_BANKS=1 tenta faixa de banco livre antes de compor (rede).
 ORCHESTRA_BANKS = os.getenv("BEYOND_ORCHESTRA_BANKS", "") == "1"
-# Voz ORIGINAL do Kokoro por padrão (correção do Teilon, 14 dez 2026:
-# "mantenha a voz antes da atualização"). Humanização é só opção
-# explícita via BEYOND_VOICE_HUMANIZE>0; padrão 0 = nenhum processamento.
+# Humanização legada: só opção explícita via BEYOND_VOICE_HUMANIZE>0 E
+# com o preset original escolhido; padrão 0 = sem humanização legada.
 try:
     VOICE_HUMANIZE = float(os.getenv("BEYOND_VOICE_HUMANIZE", "0"))
 except ValueError:
     VOICE_HUMANIZE = 0.0
-# Preset de voz "emocional limpa" (16 dez 2026, pedido do Teilon:
-# menos ruído + emoção estilo ElevenLabs, equivalente aberto em CPU).
-# OPT-IN: padrão vazio = Kokoro original até ele aprovar ouvindo o A/B.
-VOICE_PRESET = os.getenv("BEYOND_VOICE_PRESET", "").strip().lower()
-# Narrador selecionável por produção: "masculino" (am_michael, atual) ou
-# "feminino" (af_heart). Padrão masculino até o Teilon aprovar ouvindo.
-VOICE_NARRATOR = os.getenv("BEYOND_VOICE_NARRATOR", "masculino").strip().lower()
+# Preset de voz "emocional limpa" v2 APROVADO pelo Teilon em 17 dez 2026
+# ouvindo o A/B/C: virou o PADRÃO. Kokoro original continua como opção
+# explícita: BEYOND_VOICE_PRESET=original (ou voice_preset="original"
+# na produção/cena). Ver docs/VOICE.md.
+VOICE_PRESET = os.getenv("BEYOND_VOICE_PRESET",
+                         "emocional_limpa").strip().lower()
+# Narrador por produção: "auto" (padrão) = clima dominante decide —
+# masculino emocional (am_michael) p/ ciência, feminino (af_heart) p/
+# mistério/emoção; "masculino"/"feminino" forçam a escolha.
+VOICE_NARRATOR = os.getenv("BEYOND_VOICE_NARRATOR", "auto").strip().lower()
 STOCK_BACKGROUND = os.getenv("BEYOND_STOCK_BG", "") == "1"
 # Decisão do Teilon (14 dez 2026): o estúdio é SÓ VÍDEO NARRADO
 # (documentário/narração). O sistema de personagem (ficha, continuidade,
