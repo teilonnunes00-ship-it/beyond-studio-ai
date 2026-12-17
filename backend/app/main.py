@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, visual_ai, visual_audit, voice_humanize, youtube_analytics
+from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, supervisor, visual_ai, visual_audit, voice_humanize, youtube_analytics
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -267,6 +267,31 @@ def effects_capabilities(user=Depends(guarded_user)):
     categoria, diretor por clima da cena, frei0r como adaptador
     opcional detectado, Natron/Blender como roadmap."""
     return effects.capabilities()
+
+class SupervisorCheckIn(BaseModel):
+    context: dict = {}
+    options: dict = {}
+
+@app.get("/api/supervisor/capabilities")
+def supervisor_capabilities(user=Depends(guarded_user)):
+    """Supervisor (supervisor.py): monitora os agentes, valida saídas
+    contra critérios objetivos, corrige o seguro e escala o resto."""
+    return supervisor.capabilities()
+
+@app.post("/api/supervisor/check")
+def supervisor_check(data: SupervisorCheckIn,
+                     user=Depends(guarded_user)):
+    """Valida um contexto de produção (cenas, legenda, áudio,
+    overlays, créditos, QC, arquivo) e devolve nota, correções
+    seguras aplicadas no contexto e escalações. Nunca publica."""
+    sup = supervisor.Supervisor(options=data.options or None)
+    return sup.supervise(data.context or {})
+
+@app.get("/api/supervisor/status")
+def supervisor_status(user=Depends(guarded_user)):
+    """Regras de prevenção aprendidas de erros recorrentes."""
+    return {"enabled": supervisor.normalize_options()["enabled"],
+            "recurring_rules": supervisor.recurring_rules()}
 
 @app.get("/api/retention/capabilities")
 def retention_capabilities(user=Depends(guarded_user)):

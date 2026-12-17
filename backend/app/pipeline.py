@@ -8,7 +8,7 @@ import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from . import (agents, caption_sync, cinematic, config, db, effects,
-               retention, smart_placement, stickers, subtitles)
+               retention, smart_placement, stickers, subtitles, supervisor)
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -235,6 +235,13 @@ def run_production(pid):
     db.event(pid, "Editor", "Montagem concluída com transições e legendas.")
     _set(pid, stage="Controle de qualidade verificando", progress=93)
     qc = quality_control(pid, prod, output)
+    sup = qc.get("supervisor") or {}
+    if sup.get("enabled"):
+        db.event(pid, "Supervisor",
+                 f"Nota {sup['score']}/100 ({sup['verdict']}); "
+                 f"{len(sup['fixes'])} correção(ões) automática(s), "
+                 f"{len(sup['escalations'])} item(ns) p/ decisão; "
+                 "relatório supervisor.md junto à produção.")
     db.event(pid, "Controle de Qualidade",
              f"Duração {qc['duration_seconds']}s, {qc['scenes_done']}/{qc['scenes_total']} cenas, "
              f"áudio: {'sim' if qc['has_audio'] else 'não'}, problemas: {qc['issues'] or 'nenhum'}.")
@@ -553,7 +560,26 @@ def quality_control(pid, prod, output: Path):
         missing = [s["idx"] + 1 for s in scenes if c["name"] not in (s["prompt"] or "")]
         if missing:
             issues.append(f"{c['name']} ausente do prompt das cenas {missing[:5]}")
+    # Supervisor: valida as saídas dos agentes contra critérios
+    # objetivos, corrige o seguro e escala o resto (supervisor.py).
+    workdir = config.STORAGE_DIR / pid
+    sup = supervisor.Supervisor(pid, bible.get("supervisor"),
+                                workdir=workdir)
+    sup_result = sup.supervise({
+        "scenes": [dict(s) for s in scenes],
+        "target_seconds": prod["duration_seconds"],
+        "aspect": prod.get("aspect"),
+        "transitions": bible.get("transition_director"),
+        "retention_qc": ret_plan["qc"],
+        "has_audio": has_audio,
+        "output_path": str(output),
+    })
+    for esc in sup_result.get("escalations", []):
+        issues.append(f"supervisor [{esc['severity']}]: {esc['problem']}")
     return {"duration_seconds": round(duration, 2), "target_seconds": prod["duration_seconds"],
+            "supervisor": {k: sup_result.get(k) for k in
+                           ("enabled", "score", "verdict", "fixes",
+                            "escalations")},
             "width": video.get("width"), "height": video.get("height"),
             "has_audio": has_audio, "scenes_done": done, "scenes_total": len(scenes),
             "issues": issues, "critical": critical,
