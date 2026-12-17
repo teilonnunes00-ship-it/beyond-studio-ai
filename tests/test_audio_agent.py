@@ -137,6 +137,114 @@ class TestAudioAgent(unittest.TestCase):
         assert "fala_divergente" in kinds
         assert result["escalations"]
 
+    # -- calibragem 17 dez 2026: respiro de cena x silêncio morto --
+    def test_respiro_de_virada_de_cena_nao_e_falha(self):
+        # narração termina 8,8s, cena vira aos 10s, próxima fala 10,25s
+        heard = [("gone", 8.4, 8.8), ("night", 10.25, 10.6)]
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        assert not r["issues"], r
+        assert r["breaths"] and r["breaths"][0]["kind"] == "respiro_cena"
+        assert not r["pauses"]
+
+    def test_silencio_morto_na_virada_e_pego(self):
+        heard = [("gone", 6.5, 6.9), ("night", 10.25, 10.6)]  # 3,35s
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        kinds = {(i["kind"], i["severity"]) for i in r["issues"]}
+        assert ("silencio_morto", "alto") in kinds, r
+
+    def test_respiro_longo_mas_nao_morto_e_aviso_medio(self):
+        heard = [("gone", 7.8, 8.1), ("night", 10.4, 10.7)]  # 2,3s
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_boundaries=[10.0])
+        kinds = {(i["kind"], i["severity"]) for i in r["issues"]}
+        assert ("respiro_longo", "medio") in kinds, r
+
+    def test_pausa_no_meio_da_fala_continua_pega(self):
+        # mesmo gap de 1,45s, mas sem virada de cena no meio
+        heard = [("gone", 8.4, 8.8), ("night", 10.25, 10.6)]
+        r = audio_agent.check_speech("gone night", heard)
+        assert any(i["kind"] == "pausa_longa" for i in r["issues"]), r
+        heard = [("gone", 1.0, 1.4), ("night", 4.8, 5.1)]  # 3,4s meio
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        assert any(i["kind"] == "silencio_morto"
+                   and i["severity"] == "alto" for i in r["issues"]), r
+
+    # -- calibragem 17 dez 2026: melodia pós-ducking --
+    def test_melodia_pos_ducking_ok_mesmo_com_cama_bruta_alta(self):
+        # números reais do vídeo do Sol: cama bruta -19,5 x voz -25,2
+        # condenava; pós-ducking -32,2 x voz ativa -23,2 = gap 9,1 ok
+        issues = audio_agent.check_music(
+            music_rms_db=-19.5, voice_rms_db=-25.2, ducking=True,
+            music_under_voice_rms_db=-32.2, voice_active_rms_db=-23.2)
+        assert not issues, issues
+        # idem via ganho conhecido: cama normalizada -18 + (-15) = -33
+        issues = audio_agent.check_music(
+            music_rms_db=-19.5, voice_rms_db=-25.2, ducking=True,
+            bed_rms_db=-18.0, ducking_gain_db=-15.0,
+            voice_active_rms_db=-23.2)
+        assert not issues, issues
+
+    def test_melodia_cobrindo_pos_ducking_continua_erro(self):
+        issues = audio_agent.check_music(
+            ducking=True, music_under_voice_rms_db=-24.0,
+            voice_active_rms_db=-23.2)  # gap 0,8 dB: cobre mesmo
+        assert any(i["kind"] == "melodia_cobre_voz"
+                   and i["severity"] == "alto" for i in issues), issues
+        # sem ducking, cama alta é nível real: também cobre
+        issues = audio_agent.check_music(
+            music_rms_db=-19.5, voice_rms_db=-25.2, ducking=False)
+        kinds = {i["kind"] for i in issues}
+        assert "melodia_cobre_voz" in kinds and "sem_ducking" in kinds
+
+    def test_melodia_inaudivel_pos_ducking_continua_erro(self):
+        issues = audio_agent.check_music(
+            ducking=True, music_under_voice_rms_db=-40.0,
+            voice_active_rms_db=-23.2)  # gap 16,8 dB: some
+        assert any(i["kind"] == "melodia_inaudivel"
+                   and i["severity"] == "critico" for i in issues), issues
+
+    def test_ducking_sem_medicao_nao_condena_nem_absolve(self):
+        issues = audio_agent.check_music(
+            music_rms_db=-19.5, voice_rms_db=-25.2, ducking=True)
+        kinds = {i["kind"] for i in issues}
+        assert kinds == {"melodia_nao_medida_pos_ducking"}, issues
+
+    def test_measure_under_voice_mede_nas_janelas_de_fala(self):
+        sr = 8000
+        t = np.arange(sr * 4) / sr
+        voice = np.concatenate([
+            0.2 * np.sin(2 * np.pi * 140 * t[:sr * 2]),
+            np.zeros(sr * 2)]).astype(np.float32)
+        music = (0.02 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        m = audio_agent.measure_under_voice(voice, music, sr)
+        assert m["gap_db"] is not None and 15 < m["gap_db"] < 25, m
+        assert m["speech_fraction"] < 0.6, m
+
+
+    def test_fronteira_com_tolerancia_do_whisper(self):
+        # silêncio cruza a cena aos 10s, mas o Whisper carimba a
+        # palavra seguinte aos 9,95s: continua respiro de cena
+        heard = [("gone", 8.0, 8.4), ("night", 9.95, 10.3)]
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        assert not r["issues"], r
+        assert r["breaths"], r
+
+    def test_pausa_de_frase_natural_nao_e_picotada(self):
+        # 1,1s entre palavras no Whisper ~0,55s acústica: frase normal
+        heard = [("gone", 3.1, 3.5), ("night", 4.6, 5.0)]
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        assert not r["issues"], r
+        # 1,5s no meio continua pegando
+        heard = [("gone", 3.1, 3.5), ("night", 5.0, 5.4)]
+        r = audio_agent.check_speech("gone night", heard,
+                                     scene_seconds=10.0)
+        assert any(i["kind"] == "pausa_longa" for i in r["issues"]), r
+
 
 if __name__ == "__main__":
     unittest.main()

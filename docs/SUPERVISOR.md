@@ -89,3 +89,39 @@ alerta destacado).
   retenção real.
 - Correção de áudio é registrada como ajuste para remix; o supervisor
   não re-renderiza vídeo por conta própria.
+
+## Calibragem 17 dez 2026 — respiro de cena e melodia pós-ducking
+
+O vídeo "What If the Sun Vanished? The First 24 Hours" levou nota
+0/100 (longo) e 61/100 (Short) por dois critérios mal medidos, não
+por defeito confirmado. Correção sem afrouxar a régua:
+
+1. **Pausas**: cada respiro de virada de cena (narração ~8,5s em cena
+   de 10s) virava aviso médio, dezenas de vezes. Agora o agente de
+   áudio classifica o gap: cruzando virada de cena é respiro
+   planejado — ok até 2,0s (`scene_breath_max_s`), aviso médio
+   (`respiro_longo`) até 2,8s e silêncio morto alto
+   (`silencio_morto`) acima de 2,8s (`dead_silence_s`). Pausa no meio
+   da fala continua aviso acima de 0,9s e alto acima de 2,8s. O
+   supervisor fiscaliza a classificação (`pauses`/`breaths` do
+   relatório de fala) em vez de punir todo gap > 0,9s; relatório
+   antigo sem classificação mantém a régua conservadora.
+2. **Melodia**: o RMS bruto da cama contínua (−19,5 dB) era comparado
+   ao RMS da voz com silêncios (−25,2 dB) e virava "cobre a fala".
+   Na mixagem a cama é normalizada (−18 dB) e duckada sob a fala
+   (base −9 + duck −6): medida pós-ducking nas janelas de fala, a
+   melodia fica a −32,2 dB contra voz ativa a −23,2 dB — gap de
+   9,1 dB, audível sem cobrir. Agora `check_audio`/`check_music`
+   julgam nessa ordem de evidência: medição pós-ducking
+   (`music_under_voice_rms_db` × `voice_active_rms_db`, helper
+   `audio_agent.measure_under_voice`), ganho de ducking conhecido
+   sobre a cama normalizada, e RMS bruto só sem ducking. Ducking
+   declarado sem medição/ganho vira aviso
+   `melodia_nao_medida_pos_ducking` — não condena nem absolve. Os
+   dois lados continuam pegando: gap pós-ducking < 3 dB é
+   `melodia_cobre_voz` (alto, escalação p/ remix) e gap > 12 dB é
+   `melodia_inaudivel` (crítico, o erro real do buraco negro).
+
+Testes dos dois lados em `tests/test_audio_agent.py` e
+`tests/test_supervisor.py` (respiro ok × silêncio morto pego;
+ducking ok × música alta sem ducking/cobrindo pós-ducking pega).

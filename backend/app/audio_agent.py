@@ -52,8 +52,19 @@ DEFAULTS = {
     "enabled": True,
     "max_attempts": 2,
     "speech_min_ratio": 0.88,      # palavras do roteiro ouvidas certas
-    "max_pause_s": 0.90,           # pausa no meio da fala acima disso
+    # Limiar sobre timestamps do Whisper, não silêncio acústico:
+    # pausa natural de frase (0,55s acústica medida no vídeo do Sol)
+    # lê 1,0-1,1s entre palavras no Whisper. Meio de fala acima de
+    # 1,25s é picotada; acima de dead_silence_s é silêncio morto.
+    "max_pause_s": 1.25,           # pausa no meio da fala acima disso
+    # Calibragem 17 dez 2026 (vídeo do Sol, nota 0/100 injusta):
+    # respiro planejado na virada de cena não é falha; silêncio morto
+    # longo continua sendo. Melodia é julgada PÓS-ducking (ver
+    # check_music), nunca pelo RMS bruto da cama antes da mixagem.
+    "scene_breath_max_s": 2.0,     # respiro de virada de cena ok até aqui
+    "dead_silence_s": 2.8,         # acima: silêncio morto (alto)
     "music_voice_gap_max_db": 12.0,
+    "music_cover_gap_min_db": 3.0,  # gap pós-ducking abaixo: cobre a voz
     "lufs_min": -18.0, "lufs_max": -12.0,
     "true_peak_max_db": -1.0,
     "noise_floor_max_db": -45.0,
@@ -138,11 +149,26 @@ def _tokens(text):
 
 
 # ------------------------------------------------------------- fala × roteiro
-def check_speech(script_text, heard_words, opts=None, scene=None):
+def check_speech(script_text, heard_words, opts=None, scene=None,
+                 scene_boundaries=None, scene_seconds=None):
     """Transcrição × roteiro: ratio, palavras comidas/trocadas com
     timestamp, pausas longas entre palavras. heard_words =
     [(palavra, ini, fim)] do Whisper. Número por extenso e dígito são
-    equivalentes ("49" == "forty-nine" via normalização do roteiro)."""
+    equivalentes ("49" == "forty-nine" via normalização do roteiro).
+
+    Pausas (calibragem 17 dez 2026): gap que cruza uma virada de cena
+    (``scene_boundaries`` em segundos, ou cenas uniformes de
+    ``scene_seconds``) é respiro planejado — ok até
+    ``scene_breath_max_s`` (2,0s), aviso médio até ``dead_silence_s``
+    (2,8s) e silêncio morto (alto) acima. Pausa no meio da fala
+    continua aviso acima de ``max_pause_s`` (1,25s nos timestamps do
+    Whisper — pausa natural de frase de ~0,55s acústica lê 1,0-1,1s
+    entre palavras; medido no vídeo do Sol) e alto acima de 2,8s.
+    O Whisper também carimba o início da palavra seguinte até ~0,4s
+    antes da virada quando o silêncio acústico cruza a cena, por
+    isso a fronteira aceita tolerância de 0,45s no fim do gap.
+    Sem fronteiras informadas, todo gap é tratado como meio de
+    fala (conservador)."""
     opts = normalize_options(opts)
     script = _tokens(voice.normalize_text_for_tts(script_text))
     # Whisper às vezes separa "1,500" em "1" + ",500": funde dígitos
@@ -175,9 +201,11 @@ def check_speech(script_text, heard_words, opts=None, scene=None):
             i += 1
     heard = merged
     if not script:
-        return {"ratio": 1.0, "issues": [], "missing": [], "pauses": []}
+        return {"ratio": 1.0, "issues": [], "missing": [], "pauses": [],
+                "breaths": []}
     if not heard:
         return {"ratio": 0.0, "missing": script, "pauses": [],
+                "breaths": [],
                 "issues": [_issue(
                     "fala_nao_ouvida", "critico",
                     "transcrição vazia: narração inaudível ou ausente",
@@ -196,12 +224,32 @@ def check_speech(script_text, heard_words, opts=None, scene=None):
                 missing.append({"word": script[i], "at_s": round(t, 2),
                                 "heard": [h[0] for h in heard[j1:j2]]})
     ratio = matched / len(script)
-    pauses = []
+    boundaries = [float(b) for b in (scene_boundaries or [])]
+    if not boundaries and scene_seconds:
+        total = heard[-1][2] if heard else 0.0
+        boundaries = [scene_seconds * k for k in
+                      range(1, int(total // scene_seconds) + 1)]
+    pauses, breaths = [], []
     for (w1, _a1, b1), (w2, a2, _b2) in zip(heard, heard[1:]):
-        if a2 - b1 > opts["max_pause_s"]:
-            pauses.append({"after": w1, "before": w2,
-                           "gap_s": round(a2 - b1, 2),
-                           "at_s": round(b1, 2)})
+        gap = a2 - b1
+        if gap <= opts["max_pause_s"]:
+            continue
+        at_boundary = any(b1 < b <= a2 + 0.45
+                          and b - b1 <= opts["scene_breath_max_s"] + 0.45
+                          for b in boundaries)
+        entry = {"after": w1, "before": w2, "gap_s": round(gap, 2),
+                 "at_s": round(b1, 2), "at_scene_boundary": at_boundary}
+        if at_boundary and gap <= opts["scene_breath_max_s"]:
+            entry["kind"] = "respiro_cena"
+            breaths.append(entry)  # planejado: registrado, não é falha
+            continue
+        if gap > opts["dead_silence_s"]:
+            entry.update(kind="silencio_morto", severity="alto")
+        elif at_boundary:
+            entry.update(kind="respiro_longo", severity="medio")
+        else:
+            entry.update(kind="pausa_longa", severity="medio")
+        pauses.append(entry)
     issues = []
     if ratio < opts["speech_min_ratio"]:
         issues.append(_issue(
@@ -213,13 +261,18 @@ def check_speech(script_text, heard_words, opts=None, scene=None):
             {"ratio": round(ratio, 3), "missing": missing[:20]},
             fix="regenerar_fala", scene=scene))
     for p in pauses:
+        where = ("na virada de cena" if p["at_scene_boundary"]
+                 else "no meio da fala")
         issues.append(_issue(
-            "pausa_longa", "medio",
+            p["kind"], p["severity"],
             f"pausa de {p['gap_s']:.1f}s entre '{p['after']}' e "
-            f"'{p['before']}' em {p['at_s']:.1f}s — fala picotada",
+            f"'{p['before']}' em {p['at_s']:.1f}s {where}"
+            + (" — silêncio morto" if p["kind"] == "silencio_morto"
+               else " — respiro longo demais"
+               if p["kind"] == "respiro_longo" else " — fala picotada"),
             p, fix="encurtar_pausas", scene=scene))
     return {"ratio": round(ratio, 3), "issues": issues,
-            "missing": missing, "pauses": pauses}
+            "missing": missing, "pauses": pauses, "breaths": breaths}
 
 
 def check_narration_audio(data, sr, opts=None, scene=None):
@@ -266,8 +319,61 @@ def check_narration_audio(data, sr, opts=None, scene=None):
 
 
 # ------------------------------------------------------------- melodia/mix
+def measure_under_voice(voice_data, music_ducked_data, sr):
+    """RMS da voz ativa × RMS da melodia já duckada nas mesmas janelas
+    de fala (50 ms, limiar -38 dB). É a medição justa da mixagem: o
+    ganho de loudness final vale p/ voz e música igualmente e não muda
+    o gap. ``music_ducked_data`` = cama normalizada × ganho de ducking
+    (orchestra._normalize_bed + ducking_gain), como entra na mix."""
+    v = np.asarray(voice_data, dtype=np.float32)
+    m = np.asarray(music_ducked_data, dtype=np.float32)
+    n = min(len(v), len(m))
+    v, m = v[:n], m[:n]
+    if v.ndim == 1:
+        v = v.reshape(-1, 1)
+    if m.ndim == 1:
+        m = m.reshape(-1, 1)
+    win = max(1, int(sr * 0.05))
+    n_win = n // win
+    if n_win == 0:
+        return {"voice_active_rms_db": None,
+                "music_under_voice_rms_db": None, "gap_db": None}
+    vw = v[:n_win * win].reshape(n_win, win, v.shape[1])
+    mw = m[:n_win * win].reshape(n_win, win, m.shape[1])
+    wr = np.sqrt(np.mean(vw ** 2, axis=(1, 2)))
+    active = wr > 10 ** (-38.0 / 20.0)
+    if not active.any():
+        return {"voice_active_rms_db": None,
+                "music_under_voice_rms_db": None, "gap_db": None}
+
+    def rms_db(x):
+        return round(float(20 * np.log10(
+            np.sqrt(np.mean(x ** 2)) + 1e-9)), 1)
+
+    va, mu = rms_db(vw[active]), rms_db(mw[active])
+    return {"voice_active_rms_db": va,
+            "music_under_voice_rms_db": mu,
+            "gap_db": round(va - mu, 1),
+            "speech_fraction": round(float(active.mean()), 3)}
+
+
 def check_music(scene_mood=None, music_mood=None, music_rms_db=None,
-                voice_rms_db=None, ducking=True, opts=None, scene=None):
+                voice_rms_db=None, ducking=True, opts=None, scene=None,
+                music_under_voice_rms_db=None, voice_active_rms_db=None,
+                ducking_gain_db=None, bed_rms_db=None):
+    """Melodia julgada PÓS-ducking (calibragem 17 dez 2026).
+
+    O RMS bruto da cama (music.wav contínuo) comparado ao RMS da voz
+    com silêncios condenava mixagem correta: na mix a cama é
+    normalizada (BED_RMS_DB) e duckada sob a fala. Ordem de evidência:
+    1. medição pós-ducking (music_under_voice_rms_db ×
+       voice_active_rms_db, ver measure_under_voice);
+    2. ganho conhecido: (bed_rms_db ou music_rms_db) + ducking_gain_db
+       (ex.: cama -18 + base/duck -15 = -33 sob a fala);
+    3. sem ducking: RMS bruto é o nível real na mix, julgado direto.
+    Com ducking declarado mas sem medição/ganho, não inventa veredito:
+    aviso médio pedindo a medição pós-ducking. Gap < 3 dB cobre a voz
+    (alto); gap > 12 dB é inaudível (crítico) — os dois lados pegam."""
     opts = normalize_options(opts)
     issues = []
     sm = voice.normalize_mood(scene_mood) if scene_mood else None
@@ -279,20 +385,43 @@ def check_music(scene_mood=None, music_mood=None, music_rms_db=None,
             "canal: nunca animada em terror/suspense/mistério",
             {"scene_mood": sm, "music_mood": mm},
             fix="trocar_clima_musica", scene=scene))
-    if music_rms_db is not None and voice_rms_db is not None:
-        gap = voice_rms_db - music_rms_db
+    voice_level = (voice_active_rms_db if voice_active_rms_db is not None
+                   else voice_rms_db)
+    music_level, basis = None, None
+    if music_under_voice_rms_db is not None:
+        music_level, basis = music_under_voice_rms_db, "pos_ducking_medido"
+    elif ducking_gain_db is not None and (
+            bed_rms_db is not None or music_rms_db is not None):
+        base = bed_rms_db if bed_rms_db is not None else music_rms_db
+        music_level = base + ducking_gain_db
+        basis = "pos_ducking_ganho_conhecido"
+    elif not ducking and music_rms_db is not None:
+        music_level, basis = music_rms_db, "bruto_sem_ducking"
+    if voice_level is not None and music_level is not None:
+        gap = voice_level - music_level
+        evidence = {"gap_db": round(gap, 1), "basis": basis,
+                    "music_level_db": round(music_level, 1),
+                    "voice_level_db": round(voice_level, 1)}
         if gap > opts["music_voice_gap_max_db"]:
             issues.append(_issue(
                 "melodia_inaudivel", "critico",
-                f"melodia {gap:.0f} dB abaixo da voz — inaudível",
-                {"gap_db": round(gap, 1)}, fix="subir_melodia",
-                scene=scene))
-        elif gap < 2.0:
+                f"melodia {gap:.0f} dB abaixo da voz sob a fala "
+                f"({basis}) — inaudível",
+                evidence, fix="subir_melodia", scene=scene))
+        elif gap < opts["music_cover_gap_min_db"]:
             issues.append(_issue(
                 "melodia_cobre_voz", "alto",
-                f"melodia só {gap:.0f} dB abaixo da voz — cobre a fala",
-                {"gap_db": round(gap, 1)}, fix="baixar_melodia",
-                scene=scene))
+                f"melodia só {gap:.0f} dB abaixo da voz sob a fala "
+                f"({basis}) — cobre a fala",
+                evidence, fix="baixar_melodia", scene=scene))
+    elif ducking and music_rms_db is not None and voice_rms_db is not None:
+        issues.append(_issue(
+            "melodia_nao_medida_pos_ducking", "medio",
+            "melodia com ducking julgada só pelo RMS bruto "
+            f"({music_rms_db:.0f} dB × voz {voice_rms_db:.0f} dB): "
+            "medir pós-ducking sob a fala antes de condenar/absolver",
+            {"music_rms_db": music_rms_db, "voice_rms_db": voice_rms_db},
+            fix="medir_pos_ducking", scene=scene))
     if not ducking:
         issues.append(_issue(
             "sem_ducking", "medio",
@@ -397,13 +526,16 @@ class AudioAgent:
         self.log = []
 
     def verify_speech(self, script_text, heard_words, scene=None,
-                      regenerate=None):
+                      regenerate=None, scene_boundaries=None,
+                      scene_seconds=None):
         """Checagem de cada fala + correção segura com tentativas.
 
         regenerate(texto_normalizado, tentativa) -> heard_words novos
         (callback do pipeline que regera o TTS). Sem callback, escala.
         """
-        result = check_speech(script_text, heard_words, self.opts, scene)
+        result = check_speech(script_text, heard_words, self.opts, scene,
+                              scene_boundaries=scene_boundaries,
+                              scene_seconds=scene_seconds)
         attempts = 0
         while (result["ratio"] < self.opts["speech_min_ratio"]
                and regenerate is not None
@@ -419,7 +551,9 @@ class AudioAgent:
                                  "detail": str(exc)[:200]})
                 break
             result = check_speech(script_text, heard_words,
-                                  self.opts, scene)
+                                  self.opts, scene,
+                                  scene_boundaries=scene_boundaries,
+                                  scene_seconds=scene_seconds)
         for issue in result["issues"]:
             issue["attempts"] = attempts
             if result["ratio"] >= self.opts["speech_min_ratio"]:
@@ -437,11 +571,13 @@ class AudioAgent:
             return {"enabled": False, "issues": [], "plan": []}
         issues, details = [], {}
         if speech:
-            r = self.verify_speech(speech.get("script", ""),
-                                   speech.get("heard_words"),
-                                   regenerate=speech.get("regenerate"))
+            r = self.verify_speech(
+                speech.get("script", ""), speech.get("heard_words"),
+                regenerate=speech.get("regenerate"),
+                scene_boundaries=speech.get("scene_boundaries"),
+                scene_seconds=speech.get("scene_seconds"))
             details["speech"] = {k: r[k] for k in
-                                 ("ratio", "missing", "pauses",
+                                 ("ratio", "missing", "pauses", "breaths",
                                   "attempts", "escalate")}
             issues.extend(r["issues"])
         if narration:

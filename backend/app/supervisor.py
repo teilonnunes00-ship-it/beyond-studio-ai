@@ -63,6 +63,12 @@ DEFAULTS = {
     "caption_min_ratio": 0.85,    # % palavras casadas com a voz
     "lufs_min": -18.0, "lufs_max": -12.0,
     "music_voice_gap_max_db": 12.0,   # música no máximo 12 dB sob a voz
+    # Calibragem 17 dez 2026 (vídeo do Sol): melodia julgada
+    # PÓS-ducking sob a fala, respiro de virada de cena não é falha.
+    "music_cover_gap_min_db": 3.0,    # gap pós-ducking abaixo: cobre
+    "scene_breath_max_s": 2.0,        # respiro de cena ok até aqui
+    "dead_silence_s": 2.8,            # acima: silêncio morto (alto)
+    "max_pause_s": 1.25,              # meio de fala (timestamps Whisper)
     "voice_noise_floor_max_db": -45.0,  # piso de ruído da narração
     "voice_snr_min_db": 25.0,           # SNR mínimo da narração
     "speech_min_ratio": 0.88,  # palavras do roteiro ouvidas certas
@@ -291,7 +297,21 @@ def check_caption_sync(report, opts=None):
 
 
 def check_audio(lufs=None, music_rms_db=None, voice_rms_db=None,
-                has_audio=True, opts=None):
+                has_audio=True, opts=None, music_under_voice_rms_db=None,
+                voice_active_rms_db=None, ducking_gain_db=None,
+                bed_rms_db=None, ducking=None):
+    """Loudness + melodia PÓS-ducking (calibragem 17 dez 2026).
+
+    Antes o RMS bruto da cama contínua era comparado ao RMS da voz
+    com silêncios e condenava mixagem correta (vídeo do Sol: cama
+    bruta -19,5 dB × voz -25,2 dB virou "cobre a fala", quando na mix
+    a cama normalizada e duckada fica ~9 dB abaixo da voz ativa).
+    Evidência, nesta ordem: medição pós-ducking sob a fala; ganho de
+    ducking conhecido sobre a cama normalizada; RMS bruto só quando
+    não há ducking (ducking=False ou não declarado = nível final).
+    Ducking declarado sem medição/ganho vira aviso de medição
+    faltando, não condenação nem absolvição. Gap < 3 dB cobre (alto),
+    gap > 12 dB inaudível (crítico)."""
     opts = normalize_options(opts)
     issues = []
     if not has_audio:
@@ -305,17 +325,47 @@ def check_audio(lufs=None, music_rms_db=None, voice_rms_db=None,
             f"loudness {lufs:.1f} LUFS fora da faixa "
             f"{opts['lufs_min']:.0f}..{opts['lufs_max']:.0f}",
             {"lufs": lufs}, fix="normalizar_loudness"))
-    if music_rms_db is not None and voice_rms_db is not None:
-        gap = voice_rms_db - music_rms_db
+    voice_level = (voice_active_rms_db if voice_active_rms_db is not None
+                   else voice_rms_db)
+    music_level, basis = None, None
+    if music_under_voice_rms_db is not None:
+        music_level, basis = music_under_voice_rms_db, "pos_ducking_medido"
+    elif ducking_gain_db is not None and (
+            bed_rms_db is not None or music_rms_db is not None):
+        base = bed_rms_db if bed_rms_db is not None else music_rms_db
+        music_level = base + ducking_gain_db
+        basis = "pos_ducking_ganho_conhecido"
+    elif ducking is not True and music_rms_db is not None:
+        music_level, basis = music_rms_db, "bruto_sem_ducking"
+    if voice_level is not None and music_level is not None:
+        gap = voice_level - music_level
+        evidence = {"music_rms_db": music_rms_db,
+                    "voice_rms_db": voice_rms_db,
+                    "music_level_db": round(music_level, 1),
+                    "voice_level_db": round(voice_level, 1),
+                    "basis": basis, "gap_db": round(gap, 1)}
         if gap > opts["music_voice_gap_max_db"]:
             issues.append(_issue(
                 "melodia", "melodia_inaudivel", "critico",
-                f"melodia {gap:.0f} dB abaixo da voz — inaudível "
+                f"melodia {gap:.0f} dB abaixo da voz sob a fala "
+                f"({basis}) — inaudível "
                 f"(máx. {opts['music_voice_gap_max_db']:.0f} dB; erro "
                 "real do vídeo do buraco negro)",
-                {"music_rms_db": music_rms_db,
-                 "voice_rms_db": voice_rms_db, "gap_db": round(gap, 1)},
-                fix="subir_melodia"))
+                evidence, fix="subir_melodia"))
+        elif gap < opts["music_cover_gap_min_db"]:
+            issues.append(_issue(
+                "melodia", "melodia_cobre_voz", "alto",
+                f"melodia só {gap:.0f} dB abaixo da voz sob a fala "
+                f"({basis}) — cobre a fala",
+                evidence))  # sem fix automático: remix é decisão
+    elif ducking is True and music_rms_db is not None \
+            and voice_rms_db is not None:
+        issues.append(_issue(
+            "melodia", "melodia_nao_medida_pos_ducking", "medio",
+            "melodia com ducking julgada só pelo RMS bruto "
+            f"({music_rms_db:.0f} dB × voz {voice_rms_db:.0f} dB): "
+            "medir pós-ducking sob a fala antes de condenar/absolver",
+            {"music_rms_db": music_rms_db, "voice_rms_db": voice_rms_db}))
     return issues
 
 
@@ -361,12 +411,28 @@ def check_speech(speech_report, opts=None):
             f"(mínimo {opts['speech_min_ratio']:.0%}); comidas/trocadas: "
             + ", ".join(str(m.get("word", m)) for m in missing[:8]),
             {"ratio": ratio, "missing": missing[:20]}))
+    # Pausas já classificadas pelo agente de áudio (calibragem
+    # 17 dez 2026): respiro de virada de cena <= 2,0s nem entra em
+    # "pauses" (vai p/ "breaths"); aqui só fiscaliza o que sobrou,
+    # com kind/severidade do agente. Relatório antigo sem
+    # classificação mantém a régua conservadora (> max_pause_s),
+    # exceto respiro de cena declarado dentro do limite.
     for p in speech_report.get("pauses") or []:
-        if p.get("gap_s", 0) > 0.9:
+        gap = p.get("gap_s", 0)
+        if (p.get("at_scene_boundary")
+                and gap <= opts["scene_breath_max_s"]):
+            continue
+        if gap > opts["max_pause_s"]:
+            kind = p.get("kind") or "pausa_longa"
+            severity = p.get("severity") or (
+                "alto" if gap > opts["dead_silence_s"] else "medio")
+            where = ("na virada de cena" if p.get("at_scene_boundary")
+                     else "no meio da fala")
             issues.append(_issue(
-                "melodia", "pausa_longa", "medio",
-                f"pausa de {p['gap_s']:.1f}s entre '{p.get('after')}' "
-                f"e '{p.get('before')}' em {p.get('at_s', 0):.1f}s",
+                "melodia", kind, severity,
+                f"pausa de {gap:.1f}s entre '{p.get('after')}' "
+                f"e '{p.get('before')}' em {p.get('at_s', 0):.1f}s "
+                f"{where}",
                 p))
     return issues
 
@@ -621,11 +687,19 @@ class Supervisor:
                 checks.append(("legenda", check_caption_sync(
                     context["caption_report"], self.opts)))
             if any(k in context for k in
-                   ("lufs", "music_rms_db", "has_audio")):
+                   ("lufs", "music_rms_db", "has_audio",
+                    "music_under_voice_rms_db")):
                 checks.append(("audio", check_audio(
                     context.get("lufs"), context.get("music_rms_db"),
                     context.get("voice_rms_db"),
-                    context.get("has_audio", True), self.opts)))
+                    context.get("has_audio", True), self.opts,
+                    music_under_voice_rms_db=context.get(
+                        "music_under_voice_rms_db"),
+                    voice_active_rms_db=context.get(
+                        "voice_active_rms_db"),
+                    ducking_gain_db=context.get("ducking_gain_db"),
+                    bed_rms_db=context.get("bed_rms_db"),
+                    ducking=context.get("ducking"))))
             if context.get("voice_report"):
                 checks.append(("voz", check_voice(
                     context["voice_report"], self.opts)))
@@ -743,6 +817,10 @@ def _escalation_option(issue):
         "sincronia_estimada": "rodar a sincronia Whisper antes de "
                               "publicar",
         "melodia_inaudivel": "remixar com a melodia mais alta",
+        "melodia_cobre_voz": "remixar baixando a melodia sob a fala "
+                             "(ducking mais fundo ou cama mais baixa)",
+        "silencio_morto": "encurtar o silêncio (narração ocupando a "
+                          "cena) ou aceitar o respiro como decisão",
         "fala_divergente": "regenerar a fala com texto normalizado "
                            "p/ TTS ou revisar o trecho",
         "musica_clima_errado": "trocar a melodia pelo clima da cena",
@@ -860,7 +938,7 @@ def capabilities():
             "roteiro sem placeholder/cena vazia, soma no alvo, gancho",
             "imagem×narração por metadados + imagem repetida declarada",
             "legenda sincronizada (% palavras casadas com a voz)",
-            "loudness -18..-12 LUFS e melodia <=12 dB abaixo da voz",
+            "loudness -18..-12 LUFS e melodia pós-ducking entre 3 e 12 dB abaixo da voz ativa",
             "overlay/sticker fora da faixa da legenda",
             "créditos completos e licença NC bloqueada",
             "QC de retenção + cobertura do briefing últimos 10",

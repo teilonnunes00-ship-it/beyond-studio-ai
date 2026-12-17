@@ -182,7 +182,9 @@ class TestSupervisorMecanica(unittest.TestCase):
             "scenes": scenes, "target_seconds": 20,
             "caption_report": {"method": "whisper_word_timestamps",
                                "matched_ratio": 0.98},
-            "lufs": -15.7, "music_rms_db": -18.0, "voice_rms_db": -25.0,
+            "lufs": -15.7, "music_rms_db": -19.5, "voice_rms_db": -25.2,
+            "ducking": True, "music_under_voice_rms_db": -32.2,
+            "voice_active_rms_db": -23.2,
             "retention_qc": {"overall": 100},
             "briefing": {"coverage": {"have": 10, "want": 10}}})
         self.assertEqual(result["score"], 100)
@@ -192,6 +194,49 @@ class TestSupervisorMecanica(unittest.TestCase):
         caps = sup.capabilities()
         self.assertIn("publicar", caps["never"])
         self.assertIn("ligar GPU", caps["never"])
+
+    # -- calibragem 17 dez 2026 (vídeo do Sol) --
+    def test_melodia_pos_ducking_ok_e_cobrindo_pega(self):
+        ok = sup.Supervisor().supervise({
+            "lufs": -15.5, "music_rms_db": -19.5, "voice_rms_db": -25.2,
+            "ducking": True, "music_under_voice_rms_db": -32.2,
+            "voice_active_rms_db": -23.2, "has_audio": True})
+        assert ok["score"] == 100, ok["open_issues"]
+        cobre = sup.Supervisor().supervise({
+            "lufs": -15.5, "ducking": True,
+            "music_under_voice_rms_db": -24.0,
+            "voice_active_rms_db": -23.2, "has_audio": True})
+        assert any(i["kind"] == "melodia_cobre_voz"
+                   for i in cobre["open_issues"]), cobre
+        assert cobre["escalations"]
+        sem_medida = sup.Supervisor().supervise({
+            "lufs": -15.5, "music_rms_db": -19.5, "voice_rms_db": -25.2,
+            "ducking": True, "has_audio": True})
+        kinds = {i["kind"] for i in sem_medida["open_issues"]}
+        assert kinds == {"melodia_nao_medida_pos_ducking"}, sem_medida
+
+    def test_respiro_de_cena_nao_pune_e_silencio_morto_pune(self):
+        respiro = {"ratio": 0.99, "missing": [], "pauses": [
+            {"after": "gone", "before": "night", "gap_s": 1.45,
+             "at_s": 8.8, "at_scene_boundary": True,
+             "kind": "respiro_cena"}]}
+        ok = sup.Supervisor().supervise({"speech_report": respiro})
+        assert ok["score"] == 100, ok["open_issues"]
+        morto = {"ratio": 0.99, "missing": [], "pauses": [
+            {"after": "gone", "before": "night", "gap_s": 3.35,
+             "at_s": 6.9, "at_scene_boundary": True,
+             "kind": "silencio_morto", "severity": "alto"}]}
+        r = sup.Supervisor().supervise({"speech_report": morto})
+        assert any(i["kind"] == "silencio_morto"
+                   and i["severity"] == "alto"
+                   for i in r["open_issues"]), r
+        meio = {"ratio": 0.99, "missing": [], "pauses": [
+            {"after": "gone", "before": "night", "gap_s": 1.45,
+             "at_s": 8.8, "at_scene_boundary": False,
+             "kind": "pausa_longa", "severity": "medio"}]}
+        r = sup.Supervisor().supervise({"speech_report": meio})
+        assert any(i["kind"] == "pausa_longa"
+                   for i in r["open_issues"]), r
 
 
 if __name__ == "__main__":

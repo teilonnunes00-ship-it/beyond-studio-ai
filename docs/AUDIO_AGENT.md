@@ -52,7 +52,7 @@ derrubava um trecho inteiro da transcrição com o áudio presente
   ouvidas, melodia, mix, níveis por cena).
 - Controles: `BEYOND_AUDIO_AGENT=0` desliga;
   `BEYOND_AUDIO_AGENT_MAX_ATTEMPTS`; bíblia `audio_agent` com
-  limiares (`speech_min_ratio` 0,88, `max_pause_s` 0,9 etc.).
+  limiares (`speech_min_ratio` 0,88, `max_pause_s` 1,25 etc.).
 
 ## Limites honestos
 
@@ -60,3 +60,23 @@ Transcrição é do Whisper base local e pode errar a palavra — limiar
 tolerante + escalação, não bloqueio cego. Clima da melodia é julgado
 por plano/metadados e energia medida, não por ouvido musical.
 Sincronia fina palavra×imagem depende dos timestamps do Whisper.
+
+## Calibragem 17 dez 2026 — respiro de cena e melodia pós-ducking
+
+Motivo: nota 0/100 do vídeo do Sol por medição errada (ver
+`docs/SUPERVISOR.md`). No agente de áudio:
+
+- `check_speech(..., scene_boundaries=[...])` ou `scene_seconds=10`:
+  gap cruzando virada de cena é respiro planejado (ok até 2,0s, vai
+  p/ `breaths`, não p/ `pauses`); 2,0–2,8s é `respiro_longo` médio;
+  acima de 2,8s é `silencio_morto` alto. Meio de fala: > 1,25s aviso (timestamps do Whisper inflam ~0,45s sobre o silêncio acústico; pausa de frase natural de 0,55s lê 1,0–1,1s),
+  > 2,8s alto. Sem fronteiras, tudo é meio de fala (conservador).
+- `check_music` julga a melodia pós-ducking: medição sob a fala
+  (`measure_under_voice(voz, cama_duckada, sr)` — RMS nas janelas de
+  fala ativa), ou ganho conhecido (`bed_rms_db + ducking_gain_db`),
+  ou RMS bruto só sem ducking. Gap < 3 dB cobre a voz (alto);
+  gap > 12 dB inaudível (crítico). Ducking sem medição vira aviso
+  `melodia_nao_medida_pos_ducking`, nunca veredito inventado.
+- Produções devem passar `scene_seconds`/fronteiras na checagem de
+  fala e a medição pós-ducking na de melodia (o `build.py` do vídeo
+  do Sol é o exemplo).
