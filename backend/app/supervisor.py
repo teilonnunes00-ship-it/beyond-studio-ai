@@ -65,6 +65,7 @@ DEFAULTS = {
     "music_voice_gap_max_db": 12.0,   # música no máximo 12 dB sob a voz
     "voice_noise_floor_max_db": -45.0,  # piso de ruído da narração
     "voice_snr_min_db": 25.0,           # SNR mínimo da narração
+    "speech_min_ratio": 0.88,  # palavras do roteiro ouvidas certas
     "retention_qc_min": 70,
     "caption_zone_top": 0.82,     # overlay termina acima de 82% da altura
     "duration_tolerance": 0.05,
@@ -343,6 +344,47 @@ def check_voice(voice_report, opts=None):
     return issues
 
 
+def check_speech(speech_report, opts=None):
+    """Fala × roteiro (relatório do agente de áudio): o supervisor
+    fiscaliza — ratio abaixo do limiar ou escalação vira problema
+    com as palavras comidas/trocadas e timestamps."""
+    opts = normalize_options(opts)
+    if not speech_report:
+        return []
+    ratio = speech_report.get("ratio")
+    issues = []
+    if ratio is not None and ratio < opts["speech_min_ratio"]:
+        missing = speech_report.get("missing") or []
+        issues.append(_issue(
+            "melodia", "fala_divergente", "critico",
+            f"fala casou só {ratio:.0%} das palavras do roteiro "
+            f"(mínimo {opts['speech_min_ratio']:.0%}); comidas/trocadas: "
+            + ", ".join(str(m.get("word", m)) for m in missing[:8]),
+            {"ratio": ratio, "missing": missing[:20]}))
+    for p in speech_report.get("pauses") or []:
+        if p.get("gap_s", 0) > 0.9:
+            issues.append(_issue(
+                "melodia", "pausa_longa", "medio",
+                f"pausa de {p['gap_s']:.1f}s entre '{p.get('after')}' "
+                f"e '{p.get('before')}' em {p.get('at_s', 0):.1f}s",
+                p))
+    return issues
+
+
+def check_audio_agent(report, opts=None):
+    """Relatório do agente de áudio: problemas abertos dele entram na
+    fiscalização do supervisor (sem duplicar os já corrigidos)."""
+    if not report or not report.get("enabled", True):
+        return []
+    issues = []
+    for i in report.get("open_issues") or []:
+        issues.append(_issue(
+            "melodia", i.get("kind", "audio"), i.get("severity", "medio"),
+            f"agente de áudio: {i.get('problem', '')}",
+            i.get("evidence") or {}, scene=i.get("scene")))
+    return issues
+
+
 def check_credits(credits, used=None, opts=None):
     """Crédito completo: autor, licença e origem de cada item usado."""
     issues, fixes = [], []
@@ -587,6 +629,12 @@ class Supervisor:
             if context.get("voice_report"):
                 checks.append(("voz", check_voice(
                     context["voice_report"], self.opts)))
+            if context.get("speech_report"):
+                checks.append(("fala", check_speech(
+                    context["speech_report"], self.opts)))
+            if context.get("audio_agent_report"):
+                checks.append(("agente_audio", check_audio_agent(
+                    context["audio_agent_report"], self.opts)))
             if "credits" in context or "credits_used" in context:
                 cr_issues, _ = check_credits(
                     context.get("credits"), context.get("credits_used"),
@@ -695,6 +743,10 @@ def _escalation_option(issue):
         "sincronia_estimada": "rodar a sincronia Whisper antes de "
                               "publicar",
         "melodia_inaudivel": "remixar com a melodia mais alta",
+        "fala_divergente": "regenerar a fala com texto normalizado "
+                           "p/ TTS ou revisar o trecho",
+        "musica_clima_errado": "trocar a melodia pelo clima da cena",
+        "voz_ruidosa": "aplicar o preset de limpeza ou regenerar a voz",
         "credito_incompleto": "completar autor/licença/origem ou trocar "
                               "o item",
         "licenca_nc": "trocar o item por um de licença livre",

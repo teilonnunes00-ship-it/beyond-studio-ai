@@ -487,6 +487,10 @@ def _tts_voice(scene, duration, out_path):
     text = (scene.get("dialogue") or scene.get("narration") or "").strip()
     if not (config.TTS_COMMAND and text):
         return None
+    # entrada do TTS normalizada (número por extenso, sigla fonética,
+    # travessão sem pausa longa) — roteiro/legenda não mudam
+    from . import voice as _voice_norm
+    text = _voice_norm.normalize_text_for_tts(text)
     txt = out_path.with_suffix(".txt")
     txt.write_text(text, encoding="utf-8")
     narration = out_path.with_name(out_path.stem + "_voice.wav")

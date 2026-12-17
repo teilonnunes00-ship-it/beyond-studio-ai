@@ -70,16 +70,100 @@ def write_wav(path, data, sr):
 
 def _resample_segment(seg, factor):
     """Reescala um trecho (pitch+ritmo juntos, como fita): factor>1 =
-    mais agudo e mais curto. Interpolação linear basta p/ ±2%."""
-    if len(seg) < 4 or abs(factor - 1.0) < 1e-4:
+    mais agudo e mais curto. Reamostragem por FFT (trunca/preenche o
+    espectro) em vez de interpolação linear, que aliasava os agudos e
+    deixava a fala áspera — uma das "falhas nas falas" do A/B/C."""
+    if len(seg) < 64 or abs(factor - 1.0) < 1e-4:
         return seg
     n_out = max(2, int(round(len(seg) / factor)))
-    x_old = np.linspace(0, 1, len(seg))
-    x_new = np.linspace(0, 1, n_out)
-    if seg.ndim == 1:
-        return np.interp(x_new, x_old, seg).astype(np.float32)
-    return np.stack([np.interp(x_new, x_old, seg[:, c])
-                     for c in range(seg.shape[1])], axis=1).astype(np.float32)
+    mono = seg.ndim == 1
+    cols = [seg] if mono else [seg[:, c] for c in range(seg.shape[1])]
+    outs = []
+    for col in cols:
+        spec = np.fft.rfft(col.astype(np.float64))
+        new = np.zeros(n_out // 2 + 1, dtype=np.complex128)
+        k = min(len(spec), len(new))
+        new[:k] = spec[:k]
+        outs.append((np.fft.irfft(new, n_out) * (n_out / len(col)))
+                    .astype(np.float32))
+    return outs[0] if mono else np.stack(outs, axis=1)
+
+
+def _fade_edges(seg, sr, fade_ms=12.0):
+    """Fade curto nas bordas do trecho p/ a emenda não clicar."""
+    n = min(len(seg) // 2, int(sr * fade_ms / 1000.0))
+    if n < 2:
+        return seg
+    ramp = (0.5 - 0.5 * np.cos(np.linspace(0, np.pi, n))).astype(np.float32)
+    out = np.array(seg, dtype=np.float32, copy=True)
+    if out.ndim == 1:
+        out[:n] *= ramp
+        out[-n:] *= ramp[::-1]
+    else:
+        out[:n] *= ramp[:, None]
+        out[-n:] *= ramp[::-1, None]
+    return out
+
+
+def _silence_gaps(x, sr, min_gap_s=0.10):
+    """Intervalos de silêncio (ini, fim) em amostras: energia 20 ms
+    abaixo de -48 dB ou 38 dB sob o percentil alto da fala."""
+    mono = x.mean(axis=1) if x.ndim > 1 else x
+    win = max(1, int(sr * 0.02))
+    n = len(mono) // win
+    if n < 2:
+        return []
+    frames = mono[:n * win].reshape(n, win)
+    rms_db = 20 * np.log10(np.sqrt(np.mean(frames ** 2, axis=1)) + 1e-9)
+    thr = min(-48.0, float(np.percentile(rms_db, 90)) - 38.0)
+    quiet = rms_db < thr
+    gaps, start = [], None
+    for i, q in enumerate(quiet):
+        if q and start is None:
+            start = i
+        if not q and start is not None:
+            if (i - start) * win >= sr * min_gap_s:
+                gaps.append((start * win, i * win))
+            start = None
+    if start is not None and (n - start) * win >= sr * min_gap_s:
+        gaps.append((start * win, n * win))
+    return gaps
+
+
+def _phrase_bounds_audio(x, sr, text):
+    """Fronteiras das frases ENCAIXADAS no silêncio real do áudio.
+
+    A versão proporcional aos caracteres cortava dentro da palavra
+    (no A/B/C, o corte caía em cima de "Because" e inseria pausa no
+    meio da frase). Aqui cada fronteira proporcional é movida para o
+    centro do silêncio mais próximo; sem silêncio perto, as frases se
+    fundem e NÃO há corte — melhor sem variação do que fala quebrada.
+    """
+    n = len(x)
+    rough = _phrase_bounds(n, text)
+    if len(rough) <= 1:
+        return rough
+    gaps = _silence_gaps(x, sr)
+    bounds = []
+    start = 0
+    for i, (_, rough_end, phrase) in enumerate(rough):
+        if i == len(rough) - 1:
+            bounds.append((start, n, phrase))
+            break
+        window = max(int(sr * 1.2), int((rough_end - start) * 0.35))
+        near = [g for g in gaps
+                if abs((g[0] + g[1]) // 2 - rough_end) <= window
+                and (g[0] + g[1]) // 2 > start + int(sr * 0.4)]
+        if not near:
+            # sem silêncio: funde com a próxima frase, sem corte
+            rough[i + 1] = (start, rough[i + 1][1],
+                            phrase + " " + rough[i + 1][2])
+            continue
+        cut = min(near, key=lambda g: abs((g[0] + g[1]) // 2 - rough_end))
+        end = (cut[0] + cut[1]) // 2
+        bounds.append((start, end, phrase))
+        start = end
+    return [(s, e, p) for s, e, p in bounds if e > s]
 
 
 def _phrase_bounds(n, text):
@@ -187,7 +271,7 @@ def humanize_samples(data, sr, amount=DEFAULT_AMOUNT, text="", seed=11):
     # 1) microvariação de pitch/ritmo por frase (±~1,2% na referência,
     #    com leve queda no fim das frases afirmativas — entonação)
     pieces = []
-    for start, end, phrase in _phrase_bounds(len(x), text):
+    for start, end, phrase in _phrase_bounds_audio(x, sr, text):
         seg = x[start:end]
         if len(seg) == 0:
             continue
@@ -196,7 +280,7 @@ def humanize_samples(data, sr, amount=DEFAULT_AMOUNT, text="", seed=11):
             drift -= 0.006 * strength
         elif phrase.rstrip().endswith("?"):
             drift += 0.008 * strength
-        pieces.append(_resample_segment(seg, 1.0 + drift))
+        pieces.append(_fade_edges(_resample_segment(seg, 1.0 + drift), sr))
         pause = _pause_after(phrase, sr, strength)
         if pause > 0 and end < len(x):
             shape = (pause,) if x.ndim == 1 else (pause, x.shape[1])

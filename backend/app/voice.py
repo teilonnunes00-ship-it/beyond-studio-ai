@@ -63,6 +63,60 @@ LEGACY = {"contemplativo": "calmo_natureza", "tenso": "misterioso",
           "revelacao": "epico_espacial", "revelação": "epico_espacial"}
 
 
+# Siglas que o Kokoro lê errado no contexto (TNT virava "T and T" na
+# abertura da Voyager): grafia fonética que ele acerta.
+_TTS_SPELL = {"TNT": "tee en tee", "NASA": "Nasa", "DNA": "dee en ay",
+              "AI": "A.I.", "GPS": "gee pee ess", "ISS": "I.S.S."}
+_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven",
+         "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+         "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+         "nineteen"]
+_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty",
+         "seventy", "eighty", "ninety"]
+
+
+def _spell_number(n):
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        return _TENS[n // 10] + (f"-{_ONES[n % 10]}" if n % 10 else "")
+    if n < 1000:
+        rest = n % 100
+        return f"{_ONES[n // 100]} hundred" + (
+            f" {_spell_number(rest)}" if rest else "")
+    if n < 10000 and n % 100 == 0:  # 1,500 -> fifteen hundred
+        return f"{_spell_number(n // 100)} hundred"
+    return None
+
+
+def normalize_text_for_tts(text):
+    """Texto do roteiro -> texto que o TTS fala sem tropeçar.
+
+    Evidência do A/B/C: "TNT" saía "T and T" no masculino; travessão
+    virava pausa longa no meio da frase; número com vírgula de milhar
+    ("1,500") saía hesitante. Números redondos por extenso, sigla com
+    grafia fonética, travessão vira vírgula. O roteiro/legenda não
+    mudam — só a entrada do TTS."""
+    t = str(text or "")
+    t = t.replace("—", ", ").replace("–", ", ").replace("…", ".")
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+([,.;:!?])", r"\1", t)
+
+    def _num(m):
+        raw = m.group(0)
+        try:
+            n = int(raw.replace(",", ""))
+        except ValueError:
+            return raw
+        spelled = _spell_number(n) if n >= 10 else None
+        return spelled if spelled else raw
+
+    t = re.sub(r"\b\d{1,3}(?:,\d{3})+\b|\b\d{2,4}\b", _num, t)
+    for sigla, grafia in _TTS_SPELL.items():
+        t = re.sub(rf"\b{sigla}\b", grafia, t)
+    return t
+
+
 def normalize_mood(mood):
     m = (mood or "documentario_neutro").strip().lower()
     m = LEGACY.get(m, m)
@@ -144,17 +198,23 @@ def denoise(data, sr, strength=1.0):
         energy = mag.mean(axis=1)
         k = max(1, int(len(energy) * 0.15))
         quiet = np.argsort(energy)[:k]
-        noise = np.median(mag[quiet], axis=0) * (1.6 * strength)
-        gain = np.maximum(1.0 - (noise / (mag + 1e-9)) ** 2, 0.12)
-        # suaviza o ganho no tempo p/ não bombear
-        kernel = np.ones(3, dtype=np.float32) / 3
+        # conservador: voz sintética já nasce limpa; portão forte só
+        # criava artefato musical e PIORAVA o SNR medido (44->41 dB)
+        noise = np.median(mag[quiet], axis=0) * (1.15 * strength)
+        gain = np.maximum(1.0 - (noise / (mag + 1e-9)) ** 2, 0.35)
+        # suaviza o ganho no tempo E na frequência p/ não bombear
+        kernel = np.ones(5, dtype=np.float32) / 5
         gain = np.apply_along_axis(
             lambda g: np.convolve(g, kernel, mode="same"), 0, gain)
+        gain = np.apply_along_axis(
+            lambda g: np.convolve(g, kernel, mode="same"), 1, gain)
         outs.append(_istft(spec * gain, window, 256, len(col)))
     return outs[0] if mono else np.stack(outs, axis=1)
 
 
-def de_esser(data, sr, threshold_db=-28.0, max_reduction_db=6.0):
+def de_esser(data, sr, threshold_db=-22.0, max_reduction_db=3.0):
+    # limiar/redução suaves: a versão anterior tirava ~6 dB da banda
+    # de sibilância e comia o "s" (distance/dust/faster soavam moles)
     """Reduz sibilância (5,5–9 kHz) só quando ela dispara acima do limiar
     em relação à banda da voz — de-esser dinâmico, não corte fixo."""
     mono = np.asarray(data).ndim == 1
@@ -197,35 +257,65 @@ def _emphasis(phrase):
     return min(score, 1.0)
 
 
+def trim_long_pauses(data, sr, max_pause_s=0.50):
+    """Encurta silêncios longos demais (lista "distance, fuel, energy"
+    vinha com 0,5–0,8 s entre itens — fala picotada). Mantém respiro
+    natural até o teto; nunca corta fala, só silêncio medido."""
+    x = np.asarray(data, dtype=np.float32)
+    gaps = _vh._silence_gaps(x, sr, min_gap_s=max_pause_s)
+    if not gaps:
+        return x
+    keep = int(sr * max_pause_s)
+    pieces, pos = [], 0
+    for ini, fim in gaps:
+        if fim - ini <= keep:
+            continue
+        cut_ini = ini + keep // 2
+        cut_fim = fim - (keep - keep // 2)
+        pieces.append(x[pos:cut_ini])
+        pos = cut_fim
+    pieces.append(x[pos:])
+    return np.concatenate([p for p in pieces if len(p)])
+
+
 def emotional_prosody(data, sr, text="", mood="documentario_neutro",
                       amount=1.0, seed=17):
-    """Prosódia por clima: ritmo/pitch/energia/pausa por frase."""
+    """Prosódia por clima: ritmo/pitch/energia/pausa por frase.
+
+    Conservadora depois do A/B/C: cortes só em silêncio real (nunca
+    dentro da palavra), variação de ritmo limitada a ±2,5%, ganho por
+    frase com fade nas bordas e pausa extra com teto — emoção sem
+    quebrar a fala."""
     spec = MOOD_DELIVERY[normalize_mood(mood)]
     x = np.asarray(data, dtype=np.float32)
     if len(x) == 0 or amount <= 0:
         return x
     rng = np.random.default_rng(seed)
     pieces = []
-    for start, end, phrase in _vh._phrase_bounds(len(x), text):
+    for start, end, phrase in _vh._phrase_bounds_audio(x, sr, text):
         seg = x[start:end]
         if len(seg) == 0:
             continue
-        drift = rng.uniform(-spec["pitch_drift"], spec["pitch_drift"])
+        drift = rng.uniform(-spec["pitch_drift"], spec["pitch_drift"]) / 2
         tail = phrase.rstrip()[-1:] if phrase.strip() else ""
         if tail in ".…":
-            drift -= 0.007          # queda afirmativa
+            drift -= 0.004          # queda afirmativa
         elif tail == "?":
-            drift += 0.010          # subida de pergunta
+            drift += 0.006          # subida de pergunta
         rate = 1.0 + (spec["rate"] - 1.0) * amount + drift * amount
+        rate = float(np.clip(rate, 0.975, 1.025))
         seg = _vh._resample_segment(seg, rate)
-        gain_db = (spec["energy_db"] + 1.2 * _emphasis(phrase)) * amount
+        gain_db = (spec["energy_db"] * 0.6
+                   + 0.7 * _emphasis(phrase)) * amount
         seg = seg * float(10 ** (gain_db / 20.0))
-        pieces.append(seg)
+        pieces.append(_vh._fade_edges(seg, sr))
         if end < len(x):
-            pause = int(_vh._pause_after(phrase, sr, 1.0)
-                        * (1.0 + (spec["pause"] - 1.0) * amount))
-            if pause > 0:
-                shape = (pause,) if x.ndim == 1 else (pause, x.shape[1])
+            # pausa extra só alonga o silêncio que já existe, com teto
+            extra = int(_vh._pause_after(phrase, sr, 1.0)
+                        * max(0.0, (spec["pause"] - 1.0)) * amount)
+            extra = min(extra, int(sr * 0.12))
+            if extra > 0:
+                shape = (extra,) if x.ndim == 1 else (extra, x.shape[1])
                 pieces.append(np.zeros(shape, dtype=np.float32))
     return np.concatenate(pieces) if pieces else x
 
@@ -234,16 +324,24 @@ def apply_preset(data, sr, text="", mood="documentario_neutro", amount=1.0):
     """Preset completo. Devolve (áudio, relatório de medições)."""
     x = np.asarray(data, dtype=np.float32)
     before = measure(x, sr)
-    y = denoise(x, sr, strength=amount)
+    # limpeza só quando há ruído de verdade: em voz sintética limpa
+    # (piso < -52 dB) o portão espectral só adicionava artefato
+    denoised = before["noise_floor_db"] > -52.0
+    y = denoise(x, sr, strength=amount) if denoised else x
     y = de_esser(y, sr)
-    y = _vh._eq(y, sr, 0.8 * amount)          # presença + corte de graves
+    y = _vh._eq(y, sr, 0.4 * amount)          # presença leve
     y = emotional_prosody(y, sr, text=text, mood=mood, amount=amount)
-    y = _vh._compress(y, 0.9 * amount)
+    mood_key = normalize_mood(mood)
+    max_pause = 0.65 if mood_key in ("terror_suspense", "misterioso",
+                                     "triste_emocional") else 0.45
+    y = trim_long_pauses(y, sr, max_pause_s=max_pause)
+    y = _vh._compress(y, 0.6 * amount)
     peak = float(np.max(np.abs(y)) or 1.0)
     if peak > 0.98:
         y = y * (0.98 / peak)
     after = measure(y, sr)
     report = {"preset": PRESET, "mood": normalize_mood(mood),
+              "denoised": denoised,
               "delivery_tag": MOOD_DELIVERY[normalize_mood(mood)]["tag"],
               "before": before, "after": after,
               "noise_reduction_db": round(

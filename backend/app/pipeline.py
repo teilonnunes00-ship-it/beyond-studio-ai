@@ -7,8 +7,9 @@ Trabalhos interrompidos são retomados: cenas já prontas não são regeneradas.
 import json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from . import (agents, caption_sync, cinematic, config, db, effects,
-               retention, smart_placement, stickers, subtitles, supervisor)
+from . import (agents, audio_agent, caption_sync, cinematic, config, db,
+               effects, retention, smart_placement, stickers, subtitles,
+               supervisor)
 from .engines import ENGINES, make_audio
 from . import postprocess, runpod_client
 from .presets import estimate_cost, get_preset
@@ -560,6 +561,11 @@ def quality_control(pid, prod, output: Path):
         missing = [s["idx"] + 1 for s in scenes if c["name"] not in (s["prompt"] or "")]
         if missing:
             issues.append(f"{c['name']} ausente do prompt das cenas {missing[:5]}")
+    # Agente de Áudio: orquestra música/pausas com o visual cena a
+    # cena e verifica clima da melodia; o supervisor fiscaliza.
+    audio_report = audio_agent.AudioAgent(
+        bible.get("audio_agent")).verify_production(
+            scenes=[dict(s) for s in scenes])
     # Supervisor: valida as saídas dos agentes contra critérios
     # objetivos, corrige o seguro e escala o resto (supervisor.py).
     workdir = config.STORAGE_DIR / pid
@@ -572,6 +578,7 @@ def quality_control(pid, prod, output: Path):
         "transitions": bible.get("transition_director"),
         "retention_qc": ret_plan["qc"],
         "has_audio": has_audio,
+        "audio_agent_report": audio_report,
         "output_path": str(output),
     })
     for esc in sup_result.get("escalations", []):
@@ -583,6 +590,8 @@ def quality_control(pid, prod, output: Path):
             "width": video.get("width"), "height": video.get("height"),
             "has_audio": has_audio, "scenes_done": done, "scenes_total": len(scenes),
             "issues": issues, "critical": critical,
+            "audio_agent": {"verdict": audio_report.get("verdict"),
+                            "plan": audio_report.get("plan", [])},
             "retention_qc": ret_plan["qc"],
             "sticker_credits": stickers.plan_stickers(
                 scenes, ret_plan, bible.get("stickers"),

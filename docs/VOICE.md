@@ -69,3 +69,30 @@ de descoberta no clima épico espacial.
 Emoção é direção de prosódia, não atuação; limpeza não inventa detalhe
 que o TTS não gerou; alongar pausas muda a duração da cena (o pipeline
 já ajusta velocidade ao alvo). API: `GET /api/voice/capabilities`.
+
+## Correção das "falhas nas falas" (16 dez 2026, noite)
+
+Teilon ouviu o A/B/C e apontou falhas. Diagnóstico com transcrição
+Whisper + medição, e correção:
+
+| Falha | Evidência | Causa | Correção |
+|---|---|---|---|
+| Pausa no meio da frase | silêncio de ~0,7 s depois de "Because" no B; cortes proporcionais caíam dentro da palavra | fronteiras de frase proporcionais aos caracteres, sem olhar o áudio | cortes só no silêncio real (`_phrase_bounds_audio`); sem silêncio perto, frases se fundem e não há corte |
+| Fala picotada | lista "distance, fuel, energy" com 0,5–0,8 s entre itens; B com 23,7% de silêncio | pausas do Kokoro + pausas inseridas pelo preset | teto de silêncio (0,45 s; 0,65 s em clima sombrio), pausa extra com teto de 0,12 s |
+| "TNT" como "T and T" | transcrição do A/B masculino | sigla lida arrastada no contexto | `normalize_text_for_tts`: sigla fonética ("tee en tee"), número por extenso, travessão vira vírgula |
+| "S" comido/mole | banda de sibilância −5,8 dB no B | de-esser forte (6 dB) + EQ −2 dB na mesma banda | de-esser suave (limiar −22 dB, máx. 3 dB), EQ 0,4 |
+| Artefato em voz limpa | SNR medido piorava 44→41 dB ao processar | portão espectral em voz sintética já limpa (piso −64 dB) | limpeza só quando piso > −52 dB; portão mais conservador e suavizado em tempo+frequência |
+| Cliques/aspereza nas emendas | salto de pitch/ganho por frase sem fade; interpolação linear | reamostragem linear + ganho seco | reamostragem por FFT, fade de 12 ms nas bordas, variação de ritmo ≤ ±2,5% |
+
+A/B/C corrigido ao lado dos antigos (nada apagado):
+`ab-A-original-v2.wav` (20,5 s), `ab-B-masculino-emocional-limpa-v2.wav`
+(20,8 s), `ab-C-feminina-emocional-limpa-v2.wav` (18,5 s). Verificação
+do agente de áudio (transcrição em blocos × roteiro): ratio 1,00 /
+1,00 / 1,00, sem palavra comida; o B antigo caía para 0,67 na
+transcrição de arquivo inteiro. Relatório completo em
+`data/demo-voice/falhas-corrigidas.md`.
+
+Limite que resta: o Kokoro ainda hesita em alguns números/nomes e a
+emoção é prosódia, não atuação. Quem garante a fala é o agente de
+áudio (`docs/AUDIO_AGENT.md`): checa cada fala contra o roteiro e
+regenera/escala quando diverge.

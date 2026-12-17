@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import ace_step, agents, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, supervisor, visual_ai, visual_audit, voice, voice_humanize, youtube_analytics
+from . import ace_step, agents, audio_agent, auth, cinematic, config, db, drive_bank, editor, effects, gpu_control, orchestra, pipeline, retention, retention_briefing, retention_learning, runpod_client, smart_placement, stickers, stock, storyboard, subtitles, supervisor, visual_ai, visual_audit, voice, voice_humanize, youtube_analytics
 from .presets import GPU_PRICES, PRESETS, estimate_cost, scene_count
 from .engines import ENGINES
 from .models_catalog import VIDEO_FALLBACK_CHAIN, catalog_with_status
@@ -298,6 +298,34 @@ def voice_capabilities(user=Depends(guarded_user)):
     """Voz (voice.py): preset emocional limpa opt-in — limpeza de ruído
     mensurável + emoção por clima; padrão Kokoro original."""
     return voice.capabilities()
+
+@app.get("/api/audio-agent/capabilities")
+def audio_agent_capabilities(user=Depends(guarded_user)):
+    """Agente de Áudio (audio_agent.py): verifica narração/melodia/mix,
+    orquestra com o visual e garante falas corretas; o supervisor
+    fiscaliza o relatório dele."""
+    return audio_agent.capabilities()
+
+class AudioAgentCheckIn(BaseModel):
+    scenes: list = []
+    speech: dict = {}
+    music: dict = {}
+    mix: dict = {}
+    scene_levels_db: list = []
+    options: dict = {}
+
+@app.post("/api/audio-agent/check")
+def audio_agent_check(data: AudioAgentCheckIn,
+                      user=Depends(guarded_user)):
+    """Verifica fala × roteiro (palavras ouvidas do Whisper), melodia,
+    mix, transições e devolve o plano de orquestração por cena."""
+    agent = audio_agent.AudioAgent(data.options or None)
+    return agent.verify_production(
+        scenes=data.scenes or None,
+        speech=data.speech or None,
+        music=data.music or None,
+        mix=data.mix or None,
+        scene_levels_db=data.scene_levels_db or None)
 
 @app.get("/api/retention/capabilities")
 def retention_capabilities(user=Depends(guarded_user)):
